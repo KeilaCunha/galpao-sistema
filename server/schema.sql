@@ -133,3 +133,112 @@ CREATE TABLE IF NOT EXISTS auditoria (
   detalhe JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE INDEX IF NOT EXISTS idx_auditoria_criado ON auditoria (criado_em DESC);
+
+CREATE TABLE IF NOT EXISTS fiscal_emitente (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  cnpj TEXT NOT NULL DEFAULT '',
+  ie TEXT NOT NULL DEFAULT '',
+  razao_social TEXT NOT NULL DEFAULT '',
+  nome_fantasia TEXT NOT NULL DEFAULT '',
+  regime TEXT NOT NULL DEFAULT '1',
+  serie INTEGER NOT NULL DEFAULT 1,
+  ultimo_numero INTEGER NOT NULL DEFAULT 0,
+  logradouro TEXT NOT NULL DEFAULT '',
+  numero TEXT NOT NULL DEFAULT '',
+  bairro TEXT NOT NULL DEFAULT '',
+  municipio TEXT NOT NULL DEFAULT '',
+  codigo_municipio TEXT NOT NULL DEFAULT '',
+  uf TEXT NOT NULL DEFAULT 'RJ',
+  cep TEXT NOT NULL DEFAULT '',
+  fone TEXT NOT NULL DEFAULT '',
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS fiscal_produto (
+  mercadoria TEXT PRIMARY KEY,
+  ncm TEXT NOT NULL DEFAULT '',
+  cfop TEXT NOT NULL DEFAULT '5102',
+  cest TEXT NOT NULL DEFAULT '',
+  origem TEXT NOT NULL DEFAULT '0',
+  csosn TEXT NOT NULL DEFAULT '102',
+  cst_pis TEXT NOT NULL DEFAULT '07',
+  cst_cofins TEXT NOT NULL DEFAULT '07',
+  cst_ibs TEXT NOT NULL DEFAULT '000',
+  c_class_trib TEXT NOT NULL DEFAULT '000001',
+  aliq_ibs_uf NUMERIC NOT NULL DEFAULT 0.1,
+  aliq_ibs_mun NUMERIC NOT NULL DEFAULT 0,
+  aliq_cbs NUMERIC NOT NULL DEFAULT 0.9
+);
+
+CREATE TABLE IF NOT EXISTS fiscal_destinatario (
+  cliente_nome TEXT PRIMARY KEY,
+  documento TEXT NOT NULL DEFAULT '',
+  logradouro TEXT NOT NULL DEFAULT '',
+  numero TEXT NOT NULL DEFAULT '',
+  bairro TEXT NOT NULL DEFAULT '',
+  municipio TEXT NOT NULL DEFAULT '',
+  codigo_municipio TEXT NOT NULL DEFAULT '',
+  uf TEXT NOT NULL DEFAULT 'RJ',
+  cep TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS fiscal_notas (
+  id TEXT PRIMARY KEY,
+  chave TEXT NOT NULL DEFAULT '',
+  numero INTEGER,
+  serie INTEGER NOT NULL DEFAULT 1,
+  data DATE,
+  cliente_nome TEXT NOT NULL DEFAULT '',
+  cliente_documento TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'rascunho',
+  cstat TEXT NOT NULL DEFAULT '',
+  motivo TEXT NOT NULL DEFAULT '',
+  xml_enviado TEXT NOT NULL DEFAULT '',
+  xml_proc TEXT NOT NULL DEFAULT '',
+  danfe_base64 TEXT NOT NULL DEFAULT '',
+  valor_total NUMERIC NOT NULL DEFAULT 0,
+  n_prot TEXT NOT NULL DEFAULT '',
+  dh_emi TEXT NOT NULL DEFAULT '',
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_fiscal_notas_data ON fiscal_notas (data DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fiscal_nota_autorizada
+  ON fiscal_notas (data, lower(cliente_nome))
+  WHERE status = 'autorizada';
+
+CREATE TABLE IF NOT EXISTS fiscal_eventos (
+  id TEXT PRIMARY KEY,
+  nota_id TEXT NOT NULL REFERENCES fiscal_notas(id) ON DELETE CASCADE,
+  tipo TEXT NOT NULL,
+  sequencia INTEGER NOT NULL DEFAULT 1,
+  justificativa TEXT NOT NULL DEFAULT '',
+  cstat TEXT NOT NULL DEFAULT '',
+  motivo TEXT NOT NULL DEFAULT '',
+  xml_proc TEXT NOT NULL DEFAULT '',
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS fiscal_inutilizacoes (
+  id TEXT PRIMARY KEY,
+  serie INTEGER NOT NULL,
+  numero_ini INTEGER NOT NULL,
+  numero_fim INTEGER NOT NULL,
+  ano TEXT NOT NULL DEFAULT '',
+  justificativa TEXT NOT NULL DEFAULT '',
+  cstat TEXT NOT NULL DEFAULT '',
+  motivo TEXT NOT NULL DEFAULT '',
+  xml_proc TEXT NOT NULL DEFAULT '',
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS financeiro_lancamentos (
+  id TEXT PRIMARY KEY,
+  data DATE NOT NULL,
+  tipo TEXT NOT NULL DEFAULT 'entrada',
+  descricao TEXT NOT NULL DEFAULT '',
+  valor NUMERIC NOT NULL DEFAULT 0,
+  cliente TEXT NOT NULL DEFAULT '',
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_financeiro_data ON financeiro_lancamentos (data DESC);

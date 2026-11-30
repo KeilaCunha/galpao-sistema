@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 .env
+*.pfx
+*.p12
+server/fiscal/arquivos/
 
 # Editor directories and files
 .vscode/*
