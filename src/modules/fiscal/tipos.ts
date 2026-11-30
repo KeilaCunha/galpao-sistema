@@ -75,6 +75,10 @@ export interface NotaFiscalResumo {
   valorTotal: number;
   nProt: string;
   dhEmi: string;
+  datas?: string[];
+  pago?: boolean;
+  pagoEm?: string;
+  itens?: { mercadoria: string; quantidade: number; valorCaixa?: number | null; total?: number | null }[];
   temDanfe: boolean;
   temXml: boolean;
 }
@@ -107,6 +111,8 @@ export interface PainelFiscal {
   destinatarios: DestinatarioFiscal[];
   vendas: VendaFiscal[];
   notas: NotaFiscalResumo[];
+  recebimentos: { cliente: string; data: string; recebido: boolean }[];
+  precos: { data: string; mercadoria: string; valor: number }[];
   entradas: LancamentoEntrada[];
 }
 

@@ -199,6 +199,9 @@ CREATE TABLE IF NOT EXISTS fiscal_notas (
   valor_total NUMERIC NOT NULL DEFAULT 0,
   n_prot TEXT NOT NULL DEFAULT '',
   dh_emi TEXT NOT NULL DEFAULT '',
+  datas TEXT NOT NULL DEFAULT '',
+  pago BOOLEAN NOT NULL DEFAULT FALSE,
+  pago_em TIMESTAMPTZ,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -242,3 +245,33 @@ CREATE TABLE IF NOT EXISTS financeiro_lancamentos (
   criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_financeiro_data ON financeiro_lancamentos (data DESC);
+
+ALTER TABLE fiscal_notas ADD COLUMN IF NOT EXISTS datas TEXT NOT NULL DEFAULT '';
+ALTER TABLE fiscal_notas ADD COLUMN IF NOT EXISTS pago BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE fiscal_notas ADD COLUMN IF NOT EXISTS pago_em TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS fiscal_recebimentos (
+  cliente_chave TEXT NOT NULL,
+  cliente_nome TEXT NOT NULL,
+  data DATE NOT NULL,
+  recebido BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (cliente_chave, data)
+);
+
+CREATE TABLE IF NOT EXISTS fiscal_valor_caixa (
+  data DATE NOT NULL,
+  mercadoria_chave TEXT NOT NULL,
+  mercadoria TEXT NOT NULL,
+  valor NUMERIC NOT NULL,
+  PRIMARY KEY (data, mercadoria_chave)
+);
+
+CREATE TABLE IF NOT EXISTS fiscal_precos_caixa (
+  cliente_chave TEXT NOT NULL,
+  cliente_nome TEXT NOT NULL,
+  data DATE NOT NULL,
+  mercadoria_chave TEXT NOT NULL,
+  mercadoria TEXT NOT NULL,
+  valor NUMERIC NOT NULL,
+  PRIMARY KEY (cliente_chave, data, mercadoria_chave)
+);

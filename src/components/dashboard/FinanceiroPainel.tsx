@@ -1,68 +1,59 @@
-import { FileDown, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ErroApi } from "../../api/http";
-import { useData } from "../../context/DataContext";
 import { usePlanilha } from "../../context/PlanilhaContext";
+import { produtosDoDia, valorCaixaNaData, type ValorCaixa } from "../../modules/fiscal/saidas";
+import { SaidaClientes } from "./SaidaClientes";
 import { useToast } from "../../context/ToastContext";
 import {
   apagarEntrada,
-  baixarDanfe,
-  baixarXml,
-  cancelarNota,
   carregarPainel,
-  cartaCorrecao,
-  consultarNota,
   consultarStatusSefaz,
-  emitirNota,
-  inutilizarFaixa,
   lancarEntrada,
+  listarPagamentos,
   salvarEmitente,
-  salvarProduto,
+  salvarPrecoCaixa,
 } from "../../modules/fiscal/api";
-import type {
-  DestinatarioFiscal,
-  EmitenteFiscal,
-  PainelFiscal,
-  ProdutoFiscal,
-  StatusSefaz,
-} from "../../modules/fiscal/tipos";
-import { formatCurrency } from "../../utils/format";
+import type { EmitenteFiscal, NotaFiscalResumo, PainelFiscal, StatusSefaz } from "../../modules/fiscal/tipos";
+import { formatCurrency, formatDate, formatPreco, parsePreco } from "../../utils/format";
 import { Button } from "../ui/Button";
 
-type Lado = "entrada" | "saida";
-
-const DESTINO_VAZIO: DestinatarioFiscal = {
-  cliente: "",
-  documento: "",
-  logradouro: "",
-  numero: "",
-  bairro: "",
-  municipio: "",
-  codigoMunicipio: "",
-  uf: "RJ",
-  cep: "",
-};
+type Lado = "entrada" | "saida" | "pagamentos" | "valores";
 
 function textoErro(erro: unknown) {
   return erro instanceof ErroApi ? erro.message : "Não deu para concluir agora.";
 }
 
+const EMITENTE_EXEMPLO: EmitenteFiscal = {
+  cnpj: "45121933000175",
+  ie: "12363702",
+  razaoSocial: "EMPORIO DO CAMPO JR LTDA",
+  nomeFantasia: "EMPORIO DO CAMPO JR",
+  regime: "3",
+  serie: 1,
+  ultimoNumero: 0,
+  logradouro: "ROD BR 116",
+  numero: "56",
+  bairro: "VOLTA DO PIAO",
+  municipio: "SAO JOSE DO VALE DO RIO PRETO",
+  codigoMunicipio: "3305158",
+  uf: "RJ",
+  cep: "25780000",
+  fone: "",
+};
+
 export function FinanceiroPainel({ dia }: { dia: string }) {
-  const { usandoBanco } = usePlanilha();
-  const { clientes } = useData();
+  const { usandoBanco, entradas } = usePlanilha();
   const { showSuccess, showError } = useToast();
   const [lado, setLado] = useState<Lado>("saida");
   const [painel, setPainel] = useState<PainelFiscal | null>(null);
   const [status, setStatus] = useState<StatusSefaz | null>(null);
   const [consultando, setConsultando] = useState(false);
   const [emitenteAberto, setEmitenteAberto] = useState(false);
-  const [clienteNota, setClienteNota] = useState("");
-  const [destino, setDestino] = useState<DestinatarioFiscal>(DESTINO_VAZIO);
-  const [emitindo, setEmitindo] = useState(false);
   const [descricao, setDescricao] = useState("");
   const [valorEntrada, setValorEntrada] = useState("");
-  const [acao, setAcao] = useState("");
   const [falhaCarga, setFalhaCarga] = useState("");
+  const [pagamentos, setPagamentos] = useState<NotaFiscalResumo[]>([]);
 
   async function recarregar() {
     if (!usandoBanco) return;
@@ -89,31 +80,6 @@ export function FinanceiroPainel({ dia }: { dia: string }) {
     };
   }, [dia, usandoBanco]);
 
-  const notasDoCliente = useMemo(() => {
-    const mapa = new Map<string, PainelFiscal["notas"][number]>();
-    for (const nota of painel?.notas ?? []) {
-      const chave = nota.clienteNome.toLocaleLowerCase("pt-BR");
-      const atual = mapa.get(chave);
-      if (!atual || (nota.status === "autorizada" && atual.status !== "autorizada")) mapa.set(chave, nota);
-    }
-    return mapa;
-  }, [painel]);
-
-  function abrirNota(cliente: string) {
-    const salvo = painel?.destinatarios.find((item) => item.cliente.toLocaleLowerCase("pt-BR") === cliente.toLocaleLowerCase("pt-BR"));
-    const cadastro = clientes.find((item) => item.nome.toLocaleLowerCase("pt-BR") === cliente.toLocaleLowerCase("pt-BR"));
-    setClienteNota(cliente);
-    setDestino({
-      ...DESTINO_VAZIO,
-      ...salvo,
-      cliente,
-      documento: salvo?.documento || cadastro?.documento || "",
-      logradouro: salvo?.logradouro || cadastro?.endereco || "",
-      municipio: salvo?.municipio || cadastro?.cidade || "",
-      uf: salvo?.uf || painel?.emitente.uf || "RJ",
-    });
-  }
-
   async function gravarEmitente(emitente: EmitenteFiscal) {
     try {
       const salvo = await salvarEmitente(emitente);
@@ -125,47 +91,27 @@ export function FinanceiroPainel({ dia }: { dia: string }) {
     }
   }
 
-  async function gravarNcm(mercadoria: string, ncm: string, cfop: string) {
-    const base = painel?.produtos.find((item) => item.mercadoria.toLocaleLowerCase("pt-BR") === mercadoria.toLocaleLowerCase("pt-BR"));
-    const produto: ProdutoFiscal = {
-      mercadoria,
-      ncm,
-      cfop: cfop || "5102",
-      cest: base?.cest || "",
-      origem: base?.origem || "0",
-      csosn: base?.csosn || "102",
-      cstPis: base?.cstPis || "07",
-      cstCofins: base?.cstCofins || "07",
-      cstIbs: base?.cstIbs || "000",
-      cClassTrib: base?.cClassTrib || "000001",
-      aliqIbsUf: base?.aliqIbsUf ?? 0.1,
-      aliqIbsMun: base?.aliqIbsMun ?? 0,
-      aliqCbs: base?.aliqCbs ?? 0.9,
-    };
-    try {
-      const salvo = await salvarProduto(produto);
-      setPainel((atual) => {
-        if (!atual) return atual;
-        const resto = atual.produtos.filter((item) => item.mercadoria.toLocaleLowerCase("pt-BR") !== mercadoria.toLocaleLowerCase("pt-BR"));
-        return { ...atual, produtos: [...resto, salvo] };
-      });
-    } catch (erro) {
-      showError(textoErro(erro));
-    }
+  async function gravarPreco(data: string, mercadoria: string, valor: number | null) {
+    const salvo = await salvarPrecoCaixa({ data, mercadoria, valor });
+    const diaPreco = data.slice(0, 10);
+    setPainel((atual) => {
+      if (!atual) return atual;
+      const chave = mercadoria.trim().toLocaleLowerCase("pt-BR");
+      const precos = (atual.precos ?? []).filter(
+        (item) => !(item.data.slice(0, 10) === diaPreco && item.mercadoria.trim().toLocaleLowerCase("pt-BR") === chave),
+      );
+      if (salvo) precos.push(salvo);
+      return { ...atual, precos };
+    });
   }
 
-  async function emitir() {
-    setEmitindo(true);
+  async function abrirPagamentos() {
+    setLado("pagamentos");
+    if (!usandoBanco) return;
     try {
-      const nota = await emitirNota({ data: dia, cliente: clienteNota, destinatario: { ...destino, cliente: clienteNota } });
-      showSuccess(nota.motivo || "NF-e autorizada.");
-      setClienteNota("");
-      await recarregar();
+      setPagamentos(await listarPagamentos());
     } catch (erro) {
       showError(textoErro(erro));
-      await recarregar().catch(() => undefined);
-    } finally {
-      setEmitindo(false);
     }
   }
 
@@ -204,11 +150,26 @@ export function FinanceiroPainel({ dia }: { dia: string }) {
             </button>
           ))}
         </div>
-        {painel && (
-          <p className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
-            {painel.ambiente === 2 ? "Homologação · sem valor fiscal" : "Produção"} · {painel.uf}
-          </p>
-        )}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setLado("valores")}
+            className={`rounded-lg px-4 py-2 text-sm font-bold ${
+              lado === "valores" ? "bg-success-500 text-white" : "border border-success-500 text-success-700 hover:bg-success-50"
+            }`}
+          >
+            Valor da caixa
+          </button>
+          <button
+            type="button"
+            onClick={() => void abrirPagamentos()}
+            className={`rounded-lg px-4 py-2 text-sm font-bold ${
+              lado === "pagamentos" ? "bg-success-500 text-white" : "border border-success-500 text-success-700 hover:bg-success-50"
+            }`}
+          >
+            Consultar pagamentos
+          </button>
+        </div>
       </div>
 
       {falhaCarga && (
@@ -250,125 +211,219 @@ export function FinanceiroPainel({ dia }: { dia: string }) {
         />
       )}
 
-      {lado === "saida" && usandoBanco && painel && (
+      {lado === "saida" && (
         <div className="flex flex-col gap-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3">
-            <div>
-              <p className="text-sm font-bold text-neutral-800">SVRS · SEFAZ-{painel.uf}</p>
-              <p className="text-xs text-neutral-500">
-                {painel.certificado.configurado
-                  ? `Certificado de ${painel.certificado.titular || "A1"} · vence em ${painel.certificado.dias ?? "—"} dia(s)`
-                  : painel.certificado.erro || "Certificado A1 ainda não configurado no servidor."}
-              </p>
-              {status && (
-                <p className={`mt-1 text-xs font-semibold ${status.operando ? "text-success-600" : "text-warning-700"}`}>
-                  cStat {status.cstat} · {status.motivo}
+          {painel && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3">
+              <div>
+                <p className="text-sm font-bold text-neutral-800">SVRS · SEFAZ-{painel.uf}</p>
+                <p className="text-xs text-neutral-500">
+                  {painel.certificado.configurado
+                    ? `Certificado de ${painel.certificado.titular || "A1"} · vence em ${painel.certificado.dias ?? "—"} dia(s)`
+                    : painel.certificado.erro || "Certificado A1 ainda não configurado no servidor."}
                 </p>
-              )}
-            </div>
-            <Button size="sm" variant="outline" icon={<RefreshCw size={14} />} onClick={() => void checarSefaz()} disabled={consultando}>
-              {consultando ? "Consultando…" : "Status do serviço"}
-            </Button>
-          </div>
-
-          <EmitenteForm
-            emitente={painel.emitente}
-            aberto={emitenteAberto}
-            onAbrir={setEmitenteAberto}
-            onSalvar={(emitente) => void gravarEmitente(emitente)}
-          />
-
-          <div className="flex flex-col gap-4">
-            {painel.vendas.length === 0 ? (
-              <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-12 text-center text-sm text-neutral-500">
-                Nenhuma saída com cliente neste dia. Lance o destino na folha para emitir a nota.
+                {status && (
+                  <p className={`mt-1 text-xs font-semibold ${status.operando ? "text-success-600" : "text-warning-700"}`}>
+                    cStat {status.cstat} · {status.motivo}
+                  </p>
+                )}
               </div>
-            ) : (
-              painel.vendas.map((venda) => {
-                const nota = notasDoCliente.get(venda.cliente.toLocaleLowerCase("pt-BR"));
-                const aberta = clienteNota === venda.cliente;
-                return (
-                  <div key={venda.cliente} className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                      <div>
-                        <h3 className="text-sm font-bold text-neutral-800">{venda.cliente}</h3>
-                        <p className="text-xs text-neutral-500">
-                          {venda.caixas} cx · {formatCurrency(venda.total)}
-                          {venda.semPreco ? " · tem caixa sem preço" : ""}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {nota && <Selo status={nota.status} cstat={nota.cstat} />}
-                        {nota?.status !== "autorizada" && (
-                          <Button size="sm" onClick={() => (aberta ? setClienteNota("") : abrirNota(venda.cliente))} disabled={venda.semPreco}>
-                            Emitir NF-e
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                    <ul className="border-t border-neutral-100 px-4 py-2 text-sm text-neutral-600">
-                      {venda.itens.map((item, indice) => (
-                        <li key={`${item.mercadoria}-${item.qualidade}-${indice}`} className="flex justify-between gap-3 py-1">
-                          <span>
-                            {item.quantidade} cx {item.mercadoria}
-                            {item.qualidade === "fraca" ? " fraco" : ""}
-                          </span>
-                          <span className="font-semibold text-neutral-800">{item.semPreco ? "sem preço" : formatCurrency(item.valor)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="border-t border-neutral-100 px-4 py-3">
-                      <p className="mb-2 text-[11px] font-bold uppercase tracking-widest text-neutral-400">NCM e CFOP</p>
-                      <div className="flex flex-col gap-2">
-                        {[...new Set(venda.itens.map((item) => item.mercadoria))].map((mercadoria) => {
-                          const fiscal = painel.produtos.find((item) => item.mercadoria.toLocaleLowerCase("pt-BR") === mercadoria.toLocaleLowerCase("pt-BR"));
-                          return (
-                            <ProdutoLinha
-                              key={mercadoria}
-                              mercadoria={mercadoria}
-                              ncm={fiscal?.ncm || ""}
-                              cfop={fiscal?.cfop || "5102"}
-                              onSalvar={(ncm, cfop) => void gravarNcm(mercadoria, ncm, cfop)}
-                            />
-                          );
-                        })}
-                      </div>
-                    </div>
-                    {aberta && (
-                      <DestinoForm
-                        destino={destino}
-                        emitindo={emitindo}
-                        rotulo={painel.ambiente === 1 ? "Emitir NF-e" : "Emitir em homologação"}
-                        onChange={setDestino}
-                        onEmitir={() => void emitir()}
-                      />
-                    )}
-                    {nota && <NotaAcoes nota={nota} acao={acao} setAcao={setAcao} onMudou={recarregar} />}
-                  </div>
-                );
-              })
-            )}
-          </div>
+              <Button size="sm" variant="outline" icon={<RefreshCw size={14} />} onClick={() => void checarSefaz()} disabled={consultando}>
+                {consultando ? "Consultando…" : "Status do serviço"}
+              </Button>
+            </div>
+          )}
 
-          <Inutilizar onFeito={(mensagem) => showSuccess(mensagem)} onErro={(mensagem) => showError(mensagem)} />
+          {painel && (
+            <EmitenteForm
+              emitente={painel.emitente.cnpj ? painel.emitente : { ...EMITENTE_EXEMPLO, serie: painel.emitente.serie || 1 }}
+              aberto={emitenteAberto}
+              onAbrir={setEmitenteAberto}
+              onSalvar={(emitente) => void gravarEmitente(emitente)}
+            />
+          )}
+
+          <SaidaClientes
+            entradas={entradas}
+            dia={dia}
+            notas={painel?.notas ?? []}
+            precos={painel?.precos ?? []}
+            destinatarios={painel?.destinatarios ?? []}
+            podeEmitir={usandoBanco}
+            onEmitida={recarregar}
+            onPreco={gravarPreco}
+          />
         </div>
       )}
+
+      {lado === "valores" && (
+        <ValoresCaixa
+          dia={dia}
+          entradas={entradas}
+          precos={painel?.precos ?? []}
+          podeGravar={usandoBanco}
+          onSalvar={(mercadoria, valor) => gravarPreco(dia, mercadoria, valor)}
+          onErro={showError}
+        />
+      )}
+
+      {lado === "pagamentos" && <Pagamentos notas={pagamentos} />}
     </div>
   );
 }
 
-function Selo({ status, cstat }: { status: string; cstat: string }) {
-  const cor =
-    status === "autorizada"
-      ? "bg-success-50 text-success-700"
-      : status === "cancelada"
-        ? "bg-neutral-100 text-neutral-600"
-        : "bg-danger-50 text-danger-600";
+function ValoresCaixa({
+  dia,
+  entradas,
+  precos,
+  podeGravar,
+  onSalvar,
+  onErro,
+}: {
+  dia: string;
+  entradas: ReturnType<typeof usePlanilha>["entradas"];
+  precos: ValorCaixa[];
+  podeGravar: boolean;
+  onSalvar: (mercadoria: string, valor: number | null) => Promise<void>;
+  onErro: (mensagem: string) => void;
+}) {
+  const produtos = useMemo(() => produtosDoDia(entradas, dia), [entradas, dia]);
+  const [digitado, setDigitado] = useState<Record<string, string>>({});
+  const salvarRef = useRef(onSalvar);
+  const erroRef = useRef(onErro);
+  salvarRef.current = onSalvar;
+  erroRef.current = onErro;
+
+  useEffect(() => {
+    if (!podeGravar) return;
+    let cancelado = false;
+    const pendentes = produtos.filter((mercadoria) => {
+      const atual = valorCaixaNaData(precos, dia, mercadoria);
+      if (atual == null) return false;
+      return !precos.some(
+        (item) => item.data.slice(0, 10) === dia.slice(0, 10)
+          && item.mercadoria.trim().toLocaleLowerCase("pt-BR") === mercadoria.trim().toLocaleLowerCase("pt-BR"),
+      );
+    });
+    if (pendentes.length === 0) return;
+    void (async () => {
+      try {
+        for (const mercadoria of pendentes) {
+          if (cancelado) return;
+          await salvarRef.current(mercadoria, valorCaixaNaData(precos, dia, mercadoria));
+        }
+      } catch (erro) {
+        if (!cancelado) erroRef.current(textoErro(erro));
+      }
+    })();
+    return () => {
+      cancelado = true;
+    };
+  }, [dia, podeGravar, precos, produtos]);
+
+  async function confirmar(mercadoria: string, texto: string) {
+    const valor = parsePreco(texto);
+    const atual = valorCaixaNaData(precos, dia, mercadoria);
+    if (valor === atual) {
+      setDigitado((estado) => {
+        const proximo = { ...estado };
+        delete proximo[mercadoria];
+        return proximo;
+      });
+      return;
+    }
+    try {
+      await onSalvar(mercadoria, valor);
+      setDigitado((estado) => {
+        const proximo = { ...estado };
+        delete proximo[mercadoria];
+        return proximo;
+      });
+    } catch (erro) {
+      onErro(textoErro(erro));
+    }
+  }
+
+  if (produtos.length === 0) {
+    return (
+      <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-12 text-center text-sm text-neutral-500">
+        Nenhum produto neste dia.
+      </div>
+    );
+  }
+
   return (
-    <span className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase ${cor}`}>
-      {status}
-      {cstat ? ` ${cstat}` : ""}
-    </span>
+    <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+      <p className="text-sm font-bold text-neutral-800">Valor da caixa · {formatDate(dia)}</p>
+      <p className="mt-1 text-xs text-neutral-500">O valor fica salvo. Se não mudar, o dia seguinte já abre com ele.</p>
+      <ul className="mt-4 flex flex-col gap-2">
+        {produtos.map((mercadoria) => {
+          const salvo = valorCaixaNaData(precos, dia, mercadoria);
+          const texto = digitado[mercadoria] ?? (salvo == null ? "" : formatPreco(salvo));
+          return (
+            <li key={mercadoria} className="flex flex-wrap items-center gap-3">
+              <span className="min-w-[8rem] text-sm font-semibold text-neutral-800">{mercadoria}</span>
+              <input
+                inputMode="decimal"
+                placeholder="Valor da caixa"
+                aria-label={`Valor da caixa de ${mercadoria}`}
+                disabled={!podeGravar}
+                value={texto}
+                onChange={(evento) => setDigitado((estado) => ({ ...estado, [mercadoria]: evento.target.value }))}
+                onBlur={() => void confirmar(mercadoria, texto)}
+                className="h-10 w-36 rounded-lg border border-neutral-200 px-3 text-sm font-medium text-neutral-800 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-100 disabled:bg-neutral-50"
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function diaCurto(iso: string) {
+  const [, mes, dia] = iso.slice(0, 10).split("-");
+  return dia && mes ? `${dia}/${mes}` : iso;
+}
+
+function Pagamentos({ notas }: { notas: NotaFiscalResumo[] }) {
+  if (notas.length === 0) {
+    return (
+      <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-12 text-center text-sm text-neutral-500">
+        Nenhuma nota paga.
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      {notas.map((nota) => (
+        <div key={nota.id} className="rounded-2xl border border-neutral-200 bg-white px-4 py-3">
+          <div>
+            <p className="text-sm font-bold text-neutral-800">{nota.clienteNome}</p>
+            <p className="text-xs text-neutral-500">
+              {(nota.datas?.length ? nota.datas : [nota.data]).map(diaCurto).join(", ")}
+              {nota.numero ? ` · NF-e ${nota.numero}` : ""}
+              {" · paga"}
+            </p>
+          </div>
+          <ul className="mt-2 flex flex-col gap-1 text-sm text-neutral-700">
+            {(nota.itens ?? []).map((item) => (
+              <li key={item.mercadoria} className="flex flex-wrap items-center gap-2">
+                <span>
+                  {item.quantidade} cx {item.mercadoria}
+                </span>
+                {item.total != null && <span className="font-semibold text-neutral-800">{formatCurrency(item.total)}</span>}
+              </li>
+            ))}
+          </ul>
+          {(nota.itens ?? []).filter((item) => item.total != null).length > 1 && (
+            <p className="mt-2 text-sm font-bold text-neutral-800">
+              Total {formatCurrency((nota.itens ?? []).reduce((soma, item) => soma + (item.total ?? 0), 0))}
+            </p>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -478,171 +533,6 @@ function EmitenteForm({
   );
 }
 
-function ProdutoLinha({
-  mercadoria,
-  ncm,
-  cfop,
-  onSalvar,
-}: {
-  mercadoria: string;
-  ncm: string;
-  cfop: string;
-  onSalvar: (ncm: string, cfop: string) => void;
-}) {
-  const [ncmLocal, setNcm] = useState(ncm);
-  const [cfopLocal, setCfop] = useState(cfop);
-  useEffect(() => {
-    setNcm(ncm);
-    setCfop(cfop);
-  }, [ncm, cfop]);
-  return (
-    <div className="flex flex-wrap items-end gap-2">
-      <p className="min-w-[8rem] flex-1 text-sm font-semibold text-neutral-700">{mercadoria}</p>
-      <Campo label="NCM" value={ncmLocal} onChange={setNcm} />
-      <Campo label="CFOP" value={cfopLocal} onChange={setCfop} />
-      <Button size="sm" variant="outline" onClick={() => onSalvar(ncmLocal, cfopLocal)}>Salvar</Button>
-    </div>
-  );
-}
-
-function DestinoForm({
-  destino,
-  emitindo,
-  rotulo,
-  onChange,
-  onEmitir,
-}: {
-  destino: DestinatarioFiscal;
-  emitindo: boolean;
-  rotulo: string;
-  onChange: (destino: DestinatarioFiscal) => void;
-  onEmitir: () => void;
-}) {
-  const set = (chave: keyof DestinatarioFiscal, valor: string) => onChange({ ...destino, [chave]: valor });
-  return (
-    <div className="border-t border-success-500/20 bg-success-50 px-4 py-3">
-      <p className="mb-2 text-xs font-bold uppercase tracking-wide text-success-700">Destinatário da NF-e</p>
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <Campo label="CPF ou CNPJ" value={destino.documento} onChange={(v) => set("documento", v)} />
-        <Campo label="Logradouro" value={destino.logradouro} onChange={(v) => set("logradouro", v)} />
-        <Campo label="Número" value={destino.numero} onChange={(v) => set("numero", v)} />
-        <Campo label="Bairro" value={destino.bairro} onChange={(v) => set("bairro", v)} />
-        <Campo label="Município" value={destino.municipio} onChange={(v) => set("municipio", v)} />
-        <Campo label="IBGE" value={destino.codigoMunicipio} onChange={(v) => set("codigoMunicipio", v)} />
-        <Campo label="UF" value={destino.uf} onChange={(v) => set("uf", v.toUpperCase())} />
-        <Campo label="CEP" value={destino.cep} onChange={(v) => set("cep", v)} />
-      </div>
-      <div className="mt-3">
-        <Button onClick={onEmitir} disabled={emitindo}>{emitindo ? "Emitindo…" : rotulo}</Button>
-      </div>
-    </div>
-  );
-}
-
-function NotaAcoes({
-  nota,
-  acao,
-  setAcao,
-  onMudou,
-}: {
-  nota: PainelFiscal["notas"][number];
-  acao: string;
-  setAcao: (valor: string) => void;
-  onMudou: () => Promise<void>;
-}) {
-  const { showError, showSuccess } = useToast();
-  const [texto, setTexto] = useState("");
-  const aberto = acao.startsWith(nota.id);
-  async function rodar(fn: () => Promise<unknown>, ok: string) {
-    try {
-      await fn();
-      showSuccess(ok);
-      setAcao("");
-      setTexto("");
-      await onMudou();
-    } catch (erro) {
-      showError(textoErro(erro));
-    }
-  }
-  return (
-    <div className="border-t border-neutral-100 px-4 py-3">
-      {nota.motivo && <p className="mb-2 text-xs text-neutral-500">{nota.motivo}</p>}
-      {nota.chave && <p className="mb-2 font-mono text-[11px] text-neutral-400">{nota.chave}</p>}
-      <div className="flex flex-wrap gap-2">
-        {nota.temDanfe && (
-          <Button size="sm" variant="outline" icon={<FileDown size={14} />} onClick={() => void baixarDanfe(nota.id, nota.chave).catch((erro) => showError(textoErro(erro)))}>
-            DANFE
-          </Button>
-        )}
-        {nota.temXml && (
-          <Button size="sm" variant="outline" onClick={() => void baixarXml(nota.id, nota.chave).catch((erro) => showError(textoErro(erro)))}>
-            procNFe.xml
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={() => void rodar(() => consultarNota(nota.id), "Consulta atualizada.")}>Consultar</Button>
-        {nota.status === "autorizada" && (
-          <>
-            <Button size="sm" variant="ghost" onClick={() => setAcao(aberto && acao.endsWith("cancelar") ? "" : `${nota.id}:cancelar`)}>Cancelar</Button>
-            <Button size="sm" variant="ghost" onClick={() => setAcao(aberto && acao.endsWith("carta") ? "" : `${nota.id}:carta`)}>Carta de correção</Button>
-          </>
-        )}
-      </div>
-      {aberto && (
-        <div className="mt-2 flex flex-wrap items-end gap-2">
-          <label className="min-w-[16rem] flex-1 text-xs font-semibold text-neutral-500">
-            {acao.endsWith("cancelar") ? "Justificativa (mínimo 15)" : "Correção (mínimo 15)"}
-            <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm" />
-          </label>
-          <Button
-            size="sm"
-            variant={acao.endsWith("cancelar") ? "danger" : "primary"}
-            onClick={() =>
-              void rodar(
-                () => (acao.endsWith("cancelar") ? cancelarNota(nota.id, texto) : cartaCorrecao(nota.id, texto)),
-                acao.endsWith("cancelar") ? "Cancelamento enviado." : "Carta de correção enviada.",
-              )
-            }
-          >
-            Confirmar
-          </Button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Inutilizar({ onFeito, onErro }: { onFeito: (mensagem: string) => void; onErro: (mensagem: string) => void }) {
-  const [serie, setSerie] = useState("1");
-  const [de, setDe] = useState("");
-  const [ate, setAte] = useState("");
-  const [texto, setTexto] = useState("");
-  return (
-    <div className="rounded-2xl border border-neutral-200 bg-white p-4">
-      <p className="text-sm font-bold text-neutral-800">Inutilizar numeração</p>
-      <p className="text-xs text-neutral-500">Use quando um número ficou pulado e não vai virar nota.</p>
-      <div className="mt-3 flex flex-wrap items-end gap-2">
-        <Campo label="Série" value={serie} onChange={setSerie} />
-        <Campo label="De" value={de} onChange={setDe} />
-        <Campo label="Até" value={ate} onChange={setAte} />
-        <label className="min-w-[16rem] flex-1 text-xs font-semibold text-neutral-500">
-          Justificativa
-          <input value={texto} onChange={(e) => setTexto(e.target.value)} className="mt-1 h-10 w-full rounded-lg border border-neutral-200 px-3 text-sm" />
-        </label>
-        <Button
-          variant="outline"
-          onClick={() =>
-            void inutilizarFaixa({ serie: Number(serie) || 1, numeroIni: Number(de), numeroFim: Number(ate), justificativa: texto })
-              .then((res) => onFeito(res.motivo))
-              .catch((erro) => onErro(textoErro(erro)))
-          }
-        >
-          Inutilizar
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 function Campo({ label, value, onChange }: { label: string; value: string; onChange: (valor: string) => void }) {
   return (
     <label className="text-xs font-semibold text-neutral-500">
@@ -651,3 +541,4 @@ function Campo({ label, value, onChange }: { label: string; value: string; onCha
     </label>
   );
 }
+

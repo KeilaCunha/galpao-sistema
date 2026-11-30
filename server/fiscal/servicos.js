@@ -8,10 +8,13 @@ import {
   atualizarNota,
   inserirEvento,
   inserirInutilizacao,
+  diasAutorizados,
+  diasRecebidos,
+  definirPago,
   inserirNota,
+  itensDosDias,
   lerEmitente,
   lerNota,
-  notaAutorizadaNoDia,
   produtoFiscal,
   proximaSequencia,
   reservarNumero,
@@ -107,7 +110,7 @@ export async function statusServico() {
   };
 }
 
-export async function emitirNota({ data, cliente, destinatario }) {
+export async function emitirNota({ data, datas, cliente, destinatario }) {
   const cfg = configFiscal();
   const emitente = await lerEmitente();
   validarEmitente(emitente);
@@ -124,14 +127,15 @@ export async function emitirNota({ data, cliente, destinatario }) {
   };
   if (!dest.nome) throw new FalhaFiscal("Informe o cliente da nota.");
   validarDestinatario(dest);
-  const ja = await notaAutorizadaNoDia(data, dest.nome);
-  if (ja) throw new FalhaFiscal("Este cliente já tem NF-e autorizada neste dia.");
+  const dias = [...new Set((Array.isArray(datas) && datas.length ? datas : [data]).map((dia) => String(dia || "").slice(0, 10)).filter(Boolean))].sort();
+  if (!dias.length) throw new FalhaFiscal("Escolha ao menos um dia para a nota.");
+  const ocupados = await diasAutorizados(dest.nome);
+  const repetidos = dias.filter((dia) => ocupados.has(dia));
+  if (repetidos.length) throw new FalhaFiscal(`Já existe NF-e autorizada em ${repetidos.join(", ")}.`);
 
-  const { vendasDoDia } = await import("./repositorio.js");
-  const grupos = await vendasDoDia(data);
-  const venda = grupos.find((grupo) => grupo.cliente.toLocaleLowerCase("pt-BR") === dest.nome.toLocaleLowerCase("pt-BR"));
-  if (!venda || venda.itens.length === 0) throw new FalhaFiscal("Não há saída deste cliente no dia para emitir nota.");
-  if (venda.semPreco) throw new FalhaFiscal("Tem caixa sem preço. Preencha o preço na folha antes de emitir.");
+  const vendaItens = await itensDosDias(dias, dest.nome);
+  if (!vendaItens.length) throw new FalhaFiscal("Não há saída deste cliente nos dias escolhidos.");
+  const venda = { itens: vendaItens, total: vendaItens.reduce((soma, item) => soma + item.valor, 0) };
 
   const itens = [];
   for (const item of venda.itens) {
@@ -143,6 +147,8 @@ export async function emitirNota({ data, cliente, destinatario }) {
   }
   await obterWizard(emitente.cnpj);
 
+  const dataNota = dias[dias.length - 1];
+  const datasNota = dias.join(",");
   const { numero } = await reservarNumero();
   const dhEmi = agoraFiscal();
   let nota;
@@ -152,13 +158,14 @@ export async function emitirNota({ data, cliente, destinatario }) {
       emitente: { ...emitente, serie: emitente.serie },
       destinatario: dest,
       itens,
+      dias,
       numero,
       ambiente: cfg.ambiente,
       dhEmi,
     }));
   } catch (erro) {
     const id = await inserirNota({
-      numero, serie: emitente.serie, data, clienteNome: dest.nome, clienteDocumento: soDigitos(dest.documento),
+      numero, serie: emitente.serie, data: dataNota, datas: datasNota, clienteNome: dest.nome, clienteDocumento: soDigitos(dest.documento),
       status: "erro_schema", cstat: "", motivo: mensagemSegura(erro, senha()), valorTotal: venda.total, dhEmi,
     });
     throw falhaDe(Object.assign(erro, { message: `${mensagemSegura(erro, senha())} O número ${numero} ficou reservado e pode ser inutilizado.`, notaId: id }));
@@ -178,7 +185,7 @@ export async function emitirNota({ data, cliente, destinatario }) {
     await validarSchema(wizard, xmlEnvio || xmlAssinado);
   } catch (erro) {
     const id = await inserirNota({
-      chave, numero, serie: emitente.serie, data, clienteNome: dest.nome, clienteDocumento: soDigitos(dest.documento),
+      chave, numero, serie: emitente.serie, data: dataNota, datas: datasNota, clienteNome: dest.nome, clienteDocumento: soDigitos(dest.documento),
       status: "erro_schema", motivo: mensagemSegura(erro, senha()), xmlEnviado: xmlAssinado, valorTotal: total, dhEmi,
     });
     const falha = falhaDe(erro);
@@ -188,7 +195,7 @@ export async function emitirNota({ data, cliente, destinatario }) {
   }
 
   const id = await inserirNota({
-    chave, numero, serie: emitente.serie, data, clienteNome: dest.nome, clienteDocumento: soDigitos(dest.documento),
+    chave, numero, serie: emitente.serie, data: dataNota, datas: datasNota, clienteNome: dest.nome, clienteDocumento: soDigitos(dest.documento),
     status: "enviando", xmlEnviado: xmlAssinado, valorTotal: total, dhEmi,
   });
   await salvarDestinatario({ ...dest, cliente: dest.nome });
@@ -219,6 +226,7 @@ export async function emitirNota({ data, cliente, destinatario }) {
     });
   }
   await fecharAutorizada(id, xmlAssinado, { ...protocolo, chNFe: protocolo.chNFe || chave });
+  if (await diasRecebidos(dest.nome, dias)) await definirPago(id, true);
   return lerNota(id);
 }
 

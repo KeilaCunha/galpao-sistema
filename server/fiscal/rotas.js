@@ -9,7 +9,12 @@ import {
   listarDestinatarios,
   listarLancamentos,
   listarNotas,
+  listarPagamentos,
   listarProdutosFiscais,
+  listarRecebimentos,
+  listarValoresCaixa,
+  definirRecebimento,
+  salvarValorCaixa,
   salvarEmitente,
   salvarProdutoFiscal,
   vendasDoDia,
@@ -52,7 +57,9 @@ export function rotasFiscais(app, { autenticado, exigirPermissao }) {
       produtos: await listarProdutosFiscais(),
       destinatarios: await listarDestinatarios(),
       vendas: data ? await vendasDoDia(data) : [],
-      notas: await listarNotas(data),
+      notas: await listarNotas(null),
+      recebimentos: await listarRecebimentos(),
+      precos: await listarValoresCaixa(),
       entradas: data ? await listarLancamentos(data) : [],
     });
   }));
@@ -65,6 +72,19 @@ export function rotasFiscais(app, { autenticado, exigirPermissao }) {
     res.json(await salvarProdutoFiscal(req.body || {}));
   }));
 
+  app.get("/api/fiscal/pagamentos", ...guard, fiscal(async (_req, res) => {
+    res.json(await listarPagamentos());
+  }));
+
+  app.put("/api/fiscal/precos", ...guard, fiscal(async (req, res) => {
+    res.json(await salvarValorCaixa(req.body?.data, req.body?.mercadoria, req.body?.valor));
+  }));
+
+  app.put("/api/fiscal/recebimento", ...guard, fiscal(async (req, res) => {
+    const datas = Array.isArray(req.body?.datas) ? req.body.datas : [req.body?.data];
+    res.json(await definirRecebimento(req.body?.cliente, datas, Boolean(req.body?.recebido)));
+  }));
+
   app.get("/api/fiscal/status", ...guard, fiscal(async (_req, res) => {
     res.json(await statusServico());
   }));
@@ -72,6 +92,7 @@ export function rotasFiscais(app, { autenticado, exigirPermissao }) {
   app.post("/api/fiscal/notas", ...guard, fiscal(async (req, res) => {
     const nota = await emitirNota({
       data: String(req.body?.data || "").slice(0, 10),
+      datas: req.body?.datas,
       cliente: req.body?.cliente,
       destinatario: req.body?.destinatario || {},
     });

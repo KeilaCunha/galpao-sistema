@@ -60,7 +60,7 @@ function tributoIbs(item) {
   };
 }
 
-export function montarNFe({ emitente, destinatario, itens, numero, ambiente, dhEmi }) {
+export function montarNFe({ emitente, destinatario, itens, dias = [], numero, ambiente, dhEmi }) {
   const ufEmit = String(emitente.uf || "RJ").toUpperCase();
   const ufDest = String(destinatario.uf || ufEmit).toUpperCase();
   const idDest = ufEmit === ufDest ? 1 : 2;
@@ -90,7 +90,7 @@ export function montarNFe({ emitente, destinatario, itens, numero, ambiente, dhE
     const prod = {
       cProd: String(indice + 1),
       cEAN: "SEM GTIN",
-      xProd: `${item.mercadoria}${item.qualidade === "fraca" ? " FRACO" : ""}`.slice(0, 120),
+      xProd: `${item.mercadoria}${item.qualidade === "fraca" ? " FRACO" : ""}`.toUpperCase().slice(0, 120),
       NCM: preparado.fiscal.ncm,
       CFOP: preparado.fiscal.cfop,
       uCom: "CX",
@@ -136,7 +136,7 @@ export function montarNFe({ emitente, destinatario, itens, numero, ambiente, dhE
           ide: {
             cUF: CODIGO_UF[ufEmit],
             cNF: codigoNota(),
-            natOp: "VENDA DE MERCADORIA",
+            natOp: "Venda de Mercadorias",
             mod: 55,
             serie: String(emitente.serie || 1),
             nNF: numero,
@@ -221,14 +221,18 @@ export function montarNFe({ emitente, destinatario, itens, numero, ambiente, dhE
             },
           },
           transp: {
-            modFrete: 9,
+            modFrete: 0,
             vol: [{ qVol: caixas, esp: "CAIXA" }],
           },
           pag: {
             detPag: [{ indPag: 0, tPag: "01", vPag: dinheiro(total) }],
           },
           infAdic: {
-            infCpl: itens.map((item) => `${item.quantidade} cx ${item.mercadoria}${item.qualidade === "fraca" ? " fraco" : ""}`).join("; ").slice(0, 5000),
+            infCpl: [
+              `Quantidade de Volumes: ${caixas}`,
+              dias.length ? `Dias: ${dias.map((dia) => dia.split("-").reverse().join("/")).join(", ")}.` : "",
+              "DOC. EMITIDO POR ME OU EPP, NAO GERA DIREITO A CREDITO FISCAL OU IPI.",
+            ].filter(Boolean).join(" ").slice(0, 5000),
           },
         },
       },
