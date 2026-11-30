@@ -17,7 +17,7 @@ export function consultarStatusSefaz() {
   return api.get<StatusSefaz>("/fiscal/status");
 }
 
-export function emitirNota(body: { data: string; cliente: string; destinatario: DestinatarioFiscal }) {
+export function emitirNota(body: { data: string; datas: string[]; cliente: string; destinatario: DestinatarioFiscal }) {
   return api.post<NotaFiscalResumo>("/fiscal/notas", body);
 }
 
@@ -51,4 +51,16 @@ export function lancarEntrada(body: { data: string; descricao: string; valor: nu
 
 export function apagarEntrada(id: string) {
   return api.delete(`/financeiro/lancamentos/${id}`);
+}
+
+export function salvarPrecoCaixa(body: { data: string; mercadoria: string; valor: number | null }) {
+  return api.put<{ data: string; mercadoria: string; valor: number } | null>("/fiscal/precos", body);
+}
+
+export function definirRecebimento(body: { cliente: string; datas: string[]; recebido: boolean }) {
+  return api.put<{ cliente: string; data: string; recebido: boolean }[]>("/fiscal/recebimento", body);
+}
+
+export function listarPagamentos() {
+  return api.get<NotaFiscalResumo[]>("/fiscal/pagamentos");
 }

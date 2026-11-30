@@ -82,6 +82,8 @@ export function mapNota(row, completo = false) {
     valorTotal: Number(row.valor_total) || 0,
     nProt: row.n_prot || "",
     dhEmi: row.dh_emi || "",
+    datas: String(row.datas || row.data || "").split(",").map((dia) => String(dia).slice(0, 10)).filter(Boolean),
+    pago: row.pago === true,
     temDanfe: Boolean(row.danfe_base64),
     temXml: Boolean(row.xml_proc),
   };
@@ -267,6 +269,236 @@ export async function vendasDoDia(data) {
   return [...grupos.values()].sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
 }
 
+export async function itensDosDias(datas, clienteNome) {
+  const dias = [...new Set(datas.map((dia) => String(dia).slice(0, 10)).filter(Boolean))].sort();
+  if (!dias.length) return [];
+  const resultado = await query(
+    `SELECT d.boa, d.fraca, d.tipo, e.mercadoria, e.preco, e.preco_fraco
+     FROM destinos d
+     JOIN entradas e ON e.id = d.entrada_id
+     WHERE COALESCE(d.data, e.data) = ANY($1::date[])
+       AND lower(trim(d.cliente)) = lower($2)
+       AND COALESCE(d.boa, 0) + COALESCE(d.fraca, 0) > 0
+       AND lower(trim(COALESCE(d.tipo, ''))) NOT IN ('estoque', 'sobra', 'perda')
+       AND lower(trim(d.cliente)) NOT IN ('estoque', 'sobra')`,
+    [dias, clienteNome],
+  );
+  const itens = new Map();
+  for (const row of resultado.rows) {
+    const mercadoria = String(row.mercadoria || "Mercadoria").trim();
+    const chave = mercadoria.toLocaleLowerCase("pt-BR");
+    const boa = Number(row.boa) || 0;
+    const fraca = Number(row.fraca) || 0;
+    const atual = itens.get(chave) || {
+      mercadoria,
+      qualidade: fraca > 0 && boa <= 0 ? "fraca" : "boa",
+      quantidade: 0,
+      preco: null,
+      valor: 0,
+      semPreco: true,
+    };
+    atual.quantidade += boa + fraca;
+    const precoBruto = atual.qualidade === "fraca" ? (row.preco_fraco ?? row.preco) : row.preco;
+    if (precoBruto != null && precoBruto !== "" && Number(precoBruto) > 0 && atual.preco == null) {
+      atual.preco = Number(precoBruto);
+    }
+    itens.set(chave, atual);
+  }
+  return [...itens.values()].map((item) => {
+    const semPreco = !(item.preco > 0);
+    const preco = semPreco ? 0 : item.preco;
+    return { ...item, preco, semPreco, valor: Math.round(item.quantidade * preco * 100) / 100 };
+  });
+}
+
+export async function diasAutorizados(clienteNome) {
+  const resultado = await query(
+    `SELECT data::text AS data, datas FROM fiscal_notas
+     WHERE lower(cliente_nome) = lower($1) AND status = 'autorizada'`,
+    [clienteNome],
+  );
+  const dias = new Set();
+  for (const row of resultado.rows) {
+    String(row.datas || "").split(",").map((dia) => dia.trim().slice(0, 10)).filter(Boolean).forEach((dia) => dias.add(dia));
+    if (row.data) dias.add(String(row.data).slice(0, 10));
+  }
+  return dias;
+}
+
+function chaveCliente(nome) {
+  return String(nome || "").trim().toLocaleLowerCase("pt-BR");
+}
+
+export async function listarValoresCaixa() {
+  const resultado = await query(
+    "SELECT data::text AS data, mercadoria, valor FROM fiscal_valor_caixa ORDER BY data, mercadoria",
+  );
+  return resultado.rows.map((row) => ({
+    data: String(row.data).slice(0, 10),
+    mercadoria: row.mercadoria,
+    valor: Number(row.valor),
+  }));
+}
+
+export async function salvarValorCaixa(data, mercadoria, valor) {
+  const dia = String(data || "").slice(0, 10);
+  const nome = String(mercadoria || "").trim();
+  const chaveMercadoria = nome.toLocaleLowerCase("pt-BR");
+  if (!dia || !nome) throw Object.assign(new Error("Informe o dia e o produto."), { status: 422 });
+  const numero = valor == null || valor === "" ? null : Number(valor);
+  if (numero == null || Number.isNaN(numero)) {
+    await query(
+      "DELETE FROM fiscal_valor_caixa WHERE data = $1::date AND mercadoria_chave = $2",
+      [dia, chaveMercadoria],
+    );
+    return null;
+  }
+  const gravado = Math.round(numero * 100) / 100;
+  await query(
+    `INSERT INTO fiscal_valor_caixa (data, mercadoria_chave, mercadoria, valor)
+     VALUES ($1::date, $2, $3, $4)
+     ON CONFLICT (data, mercadoria_chave)
+     DO UPDATE SET valor = EXCLUDED.valor, mercadoria = EXCLUDED.mercadoria`,
+    [dia, chaveMercadoria, nome, gravado],
+  );
+  return { data: dia, mercadoria: nome, valor: gravado };
+}
+
+function precoDaMercadoria(precos, mercadoria, datas) {
+  const chave = String(mercadoria || "").trim().toLocaleLowerCase("pt-BR");
+  const limite = [...datas].sort().at(-1) || "";
+  const achados = precos
+    .filter((item) => item.mercadoria.toLocaleLowerCase("pt-BR") === chave && (!limite || item.data <= limite))
+    .sort((a, b) => b.data.localeCompare(a.data));
+  return achados[0]?.valor ?? null;
+}
+
+export async function listarPrecosCaixa() {
+  const resultado = await query(
+    "SELECT cliente_nome, data::text AS data, mercadoria, valor FROM fiscal_precos_caixa",
+  );
+  return resultado.rows.map((row) => ({
+    cliente: row.cliente_nome,
+    data: String(row.data).slice(0, 10),
+    mercadoria: row.mercadoria,
+    valor: Number(row.valor),
+  }));
+}
+
+export async function salvarPrecoCaixa(clienteNome, data, mercadoria, valor) {
+  const cliente = String(clienteNome || "").trim();
+  const dia = String(data || "").slice(0, 10);
+  const nome = String(mercadoria || "").trim();
+  const chaveMercadoria = nome.toLocaleLowerCase("pt-BR");
+  if (!cliente || !dia || !nome) throw Object.assign(new Error("Informe cliente, dia e produto."), { status: 422 });
+  const numero = valor == null || valor === "" ? null : Number(valor);
+  if (numero == null || Number.isNaN(numero)) {
+    await query(
+      "DELETE FROM fiscal_precos_caixa WHERE cliente_chave = $1 AND data = $2::date AND mercadoria_chave = $3",
+      [chaveCliente(cliente), dia, chaveMercadoria],
+    );
+    return null;
+  }
+  const gravado = Math.round(numero * 100) / 100;
+  await query(
+    `INSERT INTO fiscal_precos_caixa (cliente_chave, cliente_nome, data, mercadoria_chave, mercadoria, valor)
+     VALUES ($1, $2, $3::date, $4, $5, $6)
+     ON CONFLICT (cliente_chave, data, mercadoria_chave)
+     DO UPDATE SET valor = EXCLUDED.valor, mercadoria = EXCLUDED.mercadoria, cliente_nome = EXCLUDED.cliente_nome`,
+    [chaveCliente(cliente), cliente, dia, chaveMercadoria, nome, gravado],
+  );
+  return { cliente, data: dia, mercadoria: nome, valor: gravado };
+}
+
+export async function listarRecebimentos() {
+  const resultado = await query(
+    "SELECT cliente_nome, data::text AS data, recebido FROM fiscal_recebimentos WHERE recebido = TRUE",
+  );
+  return resultado.rows.map((row) => ({
+    cliente: row.cliente_nome,
+    data: String(row.data).slice(0, 10),
+    recebido: true,
+  }));
+}
+
+export async function diasRecebidos(clienteNome, datas) {
+  const dias = datas.map((dia) => String(dia).slice(0, 10));
+  if (!dias.length) return false;
+  const resultado = await query(
+    `SELECT data::text AS data FROM fiscal_recebimentos
+     WHERE cliente_chave = $1 AND recebido = TRUE AND data = ANY($2::date[])`,
+    [chaveCliente(clienteNome), dias],
+  );
+  const achados = new Set(resultado.rows.map((row) => String(row.data).slice(0, 10)));
+  return dias.every((dia) => achados.has(dia));
+}
+
+export async function definirPago(id, pago) {
+  await query(
+    `UPDATE fiscal_notas
+     SET pago = $2, pago_em = CASE WHEN $2 THEN COALESCE(pago_em, NOW()) ELSE NULL END, atualizado_em = NOW()
+     WHERE id = $1`,
+    [id, Boolean(pago)],
+  );
+}
+
+export async function definirRecebimento(clienteNome, datas, recebido) {
+  const cliente = String(clienteNome || "").trim();
+  const chave = chaveCliente(cliente);
+  const dias = [...new Set(datas.map((dia) => String(dia).slice(0, 10)).filter(Boolean))];
+  if (!cliente || !dias.length) throw Object.assign(new Error("Informe o cliente e o dia."), { status: 422 });
+  for (const data of dias) {
+    await query(
+      `INSERT INTO fiscal_recebimentos (cliente_chave, cliente_nome, data, recebido)
+       VALUES ($1, $2, $3::date, $4)
+       ON CONFLICT (cliente_chave, data) DO UPDATE SET recebido = EXCLUDED.recebido, cliente_nome = EXCLUDED.cliente_nome`,
+      [chave, cliente, data, Boolean(recebido)],
+    );
+  }
+  const notas = await query(
+    `SELECT id, data::text AS data, datas FROM fiscal_notas
+     WHERE lower(cliente_nome) = lower($1) AND status = 'autorizada'`,
+    [cliente],
+  );
+  for (const nota of notas.rows) {
+    const diasNota = String(nota.datas || nota.data || "").split(",").map((dia) => dia.trim().slice(0, 10)).filter(Boolean);
+    if (!diasNota.some((dia) => dias.includes(dia))) continue;
+    await definirPago(nota.id, Boolean(recebido));
+  }
+  return listarRecebimentos();
+}
+
+export async function listarPagamentos() {
+  const resultado = await query(
+    `SELECT id, chave, numero, serie, data, cliente_nome, cliente_documento, status, cstat, motivo,
+            valor_total, n_prot, dh_emi, datas, pago, pago_em
+     FROM fiscal_notas
+     WHERE pago = TRUE AND status = 'autorizada'
+     ORDER BY COALESCE(pago_em, criado_em) DESC
+     LIMIT 400`,
+  );
+  const notas = [];
+  const precos = await listarValoresCaixa();
+  for (const row of resultado.rows) {
+    const nota = mapNota(row);
+    const itens = await itensDosDias(nota.datas, nota.clienteNome);
+    notas.push({
+      ...nota,
+      pagoEm: row.pago_em instanceof Date ? row.pago_em.toISOString() : String(row.pago_em || ""),
+      itens: itens.map((item) => {
+        const valorCaixa = precoDaMercadoria(precos, item.mercadoria, nota.datas);
+        return {
+          mercadoria: item.mercadoria,
+          quantidade: item.quantidade,
+          valorCaixa,
+          total: valorCaixa == null ? null : Math.round(item.quantidade * valorCaixa * 100) / 100,
+        };
+      }),
+    });
+  }
+  return notas;
+}
+
 export async function notaAutorizadaNoDia(data, cliente) {
   const resultado = await query(
     `SELECT id, chave FROM fiscal_notas
@@ -282,12 +514,12 @@ export async function inserirNota(dados) {
   await query(
     `INSERT INTO fiscal_notas (
       id, chave, numero, serie, data, cliente_nome, cliente_documento, status, cstat, motivo,
-      xml_enviado, xml_proc, valor_total, n_prot, dh_emi
-    ) VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      xml_enviado, xml_proc, valor_total, n_prot, dh_emi, datas, pago, pago_em
+    ) VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, CASE WHEN $17 THEN NOW() ELSE NULL END)`,
     [
       id, dados.chave || "", dados.numero, dados.serie, dados.data, dados.clienteNome, dados.clienteDocumento || "",
       dados.status, dados.cstat || "", dados.motivo || "", dados.xmlEnviado || "", dados.xmlProc || "",
-      dados.valorTotal || 0, dados.nProt || "", dados.dhEmi || "",
+      dados.valorTotal || 0, dados.nProt || "", dados.dhEmi || "", dados.datas || dados.data || "", Boolean(dados.pago),
     ],
   );
   return id;
@@ -314,13 +546,13 @@ export async function atualizarNota(id, dados) {
 export async function listarNotas(data) {
   const resultado = await query(
     `SELECT id, chave, numero, serie, data, cliente_nome, cliente_documento, status, cstat, motivo,
-            valor_total, n_prot, dh_emi,
+            valor_total, n_prot, dh_emi, datas, pago,
             (danfe_base64 IS NOT NULL AND danfe_base64 <> '') AS danfe_base64,
             (xml_proc IS NOT NULL AND xml_proc <> '') AS xml_proc
      FROM fiscal_notas
      WHERE ($1::date IS NULL OR data = $1::date)
      ORDER BY criado_em DESC
-     LIMIT 80`,
+     LIMIT 400`,
     [data || null],
   );
   return resultado.rows.map((row) => mapNota(row));
