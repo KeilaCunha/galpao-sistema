@@ -10,6 +10,7 @@ import { PlanilhaDiaria } from "../components/dashboard/PlanilhaDiaria";
 import { CaixasPainel } from "../components/dashboard/CaixasPainel";
 import { RelatoriosPainel } from "../components/dashboard/RelatoriosPainel";
 import { CarregamentoPainel } from "../components/dashboard/CarregamentoPainel";
+import { FinanceiroPainel } from "../components/dashboard/FinanceiroPainel";
 import { Button } from "../components/ui/Button";
 import { DatePicker } from "../components/ui/DatePicker";
 import { useAuth } from "../context/AuthContext";
@@ -28,7 +29,7 @@ import { destinoPersistivel, diaTudoFeito } from "../utils/destino";
 import { addDays, formatDateLong, weekdayLabel } from "../utils/format";
 import { montarPorCliente, type ChipCliente, type LinhaPorCliente } from "../utils/pedido";
 
-type Aba = "folha" | "clientes" | "carregamento" | "sobras" | "caixas" | "relatorios";
+type Aba = "folha" | "clientes" | "carregamento" | "sobras" | "caixas" | "relatorios" | "financeiro";
 
 const SHELL = "mx-auto w-full max-w-[2400px] px-3 sm:px-5 lg:px-8";
 
@@ -253,6 +254,7 @@ export default function Dashboard() {
       count: saidasPorCliente.filter((grupo) => grupo.totalFeito > 0).length,
       visivel: pode("destinos"),
     },
+    { id: "financeiro" as Aba, label: "Financeiro", visivel: pode("financeiro") },
   ].filter((tab) => tab.visivel);
 
   useEffect(() => {
@@ -397,7 +399,7 @@ export default function Dashboard() {
             </div>
           </div>
         )}
-        {aba !== "relatorios" && aba !== "caixas" && aba !== "carregamento" && (
+        {aba !== "relatorios" && aba !== "caixas" && aba !== "carregamento" && aba !== "financeiro" && (
         <div className="mb-5 rounded-2xl border border-neutral-200 bg-white px-5 py-4">
           <p className="mb-3 text-[11px] font-bold uppercase tracking-widest text-neutral-400">
             Resumo do dia · o estoque bate?
@@ -689,6 +691,7 @@ export default function Dashboard() {
 
         {aba === "caixas" && <CaixasPainel dia={data} />}
         {aba === "relatorios" && <RelatoriosPainel dia={data} />}
+        {aba === "financeiro" && <FinanceiroPainel dia={data} />}
       </div>
 
       <DestinosModal
