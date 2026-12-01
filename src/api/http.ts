@@ -115,6 +115,22 @@ export const api = {
   delete: <T>(caminho: string) => pedir<T>(caminho, { method: "DELETE" }),
 };
 
+/** Grava mesmo se a página estiver fechando (F5). Não espera resposta. */
+export function putAoSair(caminho: string, body: unknown): void {
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (tokenMemoria) headers.Authorization = `Bearer ${tokenMemoria}`;
+    void fetch(`${base}/api${caminho}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(body),
+      keepalive: true,
+    });
+  } catch {
+    /* a cópia local continua com a alteração */
+  }
+}
+
 export async function baixarArquivo(caminho: string, nome: string): Promise<void> {
   const headers: Record<string, string> = {};
   if (tokenMemoria) headers.Authorization = `Bearer ${tokenMemoria}`;

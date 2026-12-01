@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, apiRemota, checarBanco, consumirLiberacao, ErroApi, tokenLiberacao } from "../api/http";
+import { api, apiRemota, checarBanco, consumirLiberacao, ErroApi, putAoSair, tokenLiberacao } from "../api/http";
 import { idsPendentes, limparPendente, marcarPendente, ouvirSync, registrarVersao } from "../api/sync";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
@@ -36,7 +36,7 @@ import { previsaoExistente, previsaoPersistivel } from "../utils/analise";
 import { mesmaChave, pedidoExistente, pedidoPersistivel } from "../utils/pedido";
 import { toISODate } from "../utils/format";
 import { generateId } from "../utils/id";
-import { loadFromStorage, removeFromStorage, saveToStorage } from "../utils/storage";
+import { loadFromStorage, saveToStorage } from "../utils/storage";
 
 export type StatusBanco = "conectando" | "vivo" | "local";
 
@@ -82,6 +82,84 @@ interface PlanilhaContextValue {
 
 const LINHAS_PADRAO = 12;
 const LINHAS_DESTINO_PADRAO = 6;
+const CHAVE_VISTA = "folha-vista-v1";
+const CHAVE_SUJA = "folha-suja-v1";
+const CHAVE_PEDIDO_SUJO = "pedido-sujo-v1";
+
+type FolhaVista = { entradas?: EntradaLancamento[]; pedidos?: PedidoCliente[] };
+
+function lerVista(): { entradas: EntradaLancamento[]; pedidos: PedidoCliente[] } | null {
+  const vista = loadFromStorage<FolhaVista | null>(CHAVE_VISTA, null);
+  if (!vista || !Array.isArray(vista.entradas) || vista.entradas.length === 0) return null;
+  return {
+    entradas: vista.entradas.map((entrada) => ({ ...entrada, destinos: entrada.destinos ?? [] })),
+    pedidos: Array.isArray(vista.pedidos) ? vista.pedidos : [],
+  };
+}
+
+function lerSujas(): string[] {
+  const lista = loadFromStorage<string[]>(CHAVE_SUJA, []);
+  return Array.isArray(lista) ? lista : [];
+}
+
+function marcarSuja(id: string) {
+  if (!apiRemota) return;
+  const lista = lerSujas();
+  if (!lista.includes(id)) saveToStorage(CHAVE_SUJA, [...lista, id]);
+}
+
+function limparSuja(id: string) {
+  const lista = lerSujas().filter((item) => item !== id);
+  if (lista.length !== lerSujas().length) saveToStorage(CHAVE_SUJA, lista);
+}
+
+function idsComPrioridadeLocal(): Set<string> {
+  return new Set([...idsPendentes(), ...lerSujas()]);
+}
+
+function lerPedidosSujos(): string[] {
+  const lista = loadFromStorage<string[]>(CHAVE_PEDIDO_SUJO, []);
+  return Array.isArray(lista) ? lista : [];
+}
+
+function marcarPedidoSujo(id: string) {
+  if (!apiRemota) return;
+  const lista = lerPedidosSujos();
+  if (!lista.includes(id)) saveToStorage(CHAVE_PEDIDO_SUJO, [...lista, id]);
+}
+
+function limparPedidoSujo(id: string) {
+  const lista = lerPedidosSujos().filter((item) => item !== id);
+  if (lista.length !== lerPedidosSujos().length) saveToStorage(CHAVE_PEDIDO_SUJO, lista);
+}
+
+function idsComPrioridadePedido(): Set<string> {
+  return new Set([...idsPendentes(), ...lerPedidosSujos()]);
+}
+
+function anotacaoDiverge(local: EntradaLancamento, remota: EntradaLancamento): boolean {
+  return (
+    (local.observacao ?? "").trim() !== (remota.observacao ?? "").trim() ||
+    (local.feitaBoa ?? null) !== (remota.feitaBoa ?? null) ||
+    (local.feitaFraca ?? null) !== (remota.feitaFraca ?? null) ||
+    (local.tipoCaixa ?? "").trim() !== (remota.tipoCaixa ?? "").trim()
+  );
+}
+
+function guardarVista(entradas: EntradaLancamento[], pedidos: PedidoCliente[]) {
+  saveToStorage(CHAVE_VISTA, {
+    entradas,
+    pedidos: pedidos.filter(pedidoPersistivel),
+  });
+}
+
+function entradasParaVista(atuais: EntradaLancamento[]): EntradaLancamento[] {
+  if (apiRemota && !atuais.some(entradaPersistivel)) {
+    const guardada = lerVista();
+    if (guardada?.entradas.some(entradaPersistivel)) return guardada.entradas;
+  }
+  return atuais;
+}
 
 function criarDestinosVazios(
   quantidade: number,
@@ -114,20 +192,10 @@ function criarEntradasVazias(data: string, quantidade: number): EntradaLancament
   }));
 }
 
-function limparLancamentosLocais() {
-  removeFromStorage(
-    "lancamentos-entradas-v5",
-    "lancamentos-entradas-v4",
-    "lancamentos-saidas-v4",
-    "pedidos-v1",
-  );
-}
-
 function estadoInicialEntradas(): EntradaLancamento[] {
-  if (apiRemota) {
-    limparLancamentosLocais();
-    return criarEntradasVazias(toISODate(), LINHAS_PADRAO);
-  }
+  const vista = lerVista();
+  if (vista) return vista.entradas;
+  if (apiRemota) return criarEntradasVazias(toISODate(), LINHAS_PADRAO);
   const v5 = loadFromStorage<EntradaLancamento[] | null>("lancamentos-entradas-v5", null);
   if (v5 && Array.isArray(v5) && v5.length > 0) {
     return v5.map((entrada) => ({ ...entrada, destinos: entrada.destinos ?? [] }));
@@ -154,8 +222,18 @@ function entradaPersistivel(entrada: EntradaLancamento): boolean {
   );
 }
 
+/** O que o banco guarda: quantidade, motivo ou cliente de verdade. Rascunho vazio fica de fora. */
+function destinoEnviavel(destino: DestinoEntrada): boolean {
+  if (destinoPersistivel(destino)) return true;
+  const cliente = destino.cliente?.trim() ?? "";
+  if (!cliente) return false;
+  const tipo = (destino.tipo ?? "").trim().toLowerCase();
+  if (tipo === "estoque" || cliente.toLowerCase() === "estoque") return false;
+  return true;
+}
+
 function paraApi(entrada: EntradaLancamento): EntradaLancamento {
-  return { ...entrada, destinos: (entrada.destinos ?? []).filter(destinoPersistivel) };
+  return { ...entrada, destinos: (entrada.destinos ?? []).filter(destinoEnviavel) };
 }
 
 function completarLinhasVazias(
@@ -180,10 +258,8 @@ function mesclarDestinos(local: DestinoEntrada[], remoto: DestinoEntrada[]): Des
       vistos.add(destino.id);
       continue;
     }
-    if (!destinoPersistivel(destino)) {
-      resultado.push(destino);
-      vistos.add(destino.id);
-    }
+    resultado.push(destino);
+    vistos.add(destino.id);
   }
 
   for (const destino of remoto) {
@@ -252,12 +328,12 @@ function tipoCaixaGuardado(
   remota?: EntradaLancamento,
   guardadas?: Record<string, string>,
 ): string | undefined {
+  const doBanco = remota?.tipoCaixa?.trim();
+  if (doBanco) return doBanco;
   const lembrada = guardadas?.[local.id]?.trim();
   if (lembrada) return lembrada;
   const daTela = local.tipoCaixa?.trim();
-  if (daTela) return daTela;
-  const doBanco = remota?.tipoCaixa?.trim();
-  return doBanco || undefined;
+  return daTela || undefined;
 }
 
 type FeitaGuardada = { boa: number | null; fraca: number | null };
@@ -274,13 +350,13 @@ function feitaDaEntrada(
   remota?: EntradaLancamento,
   guardadas?: Record<string, FeitaGuardada>,
 ): { feitaBoa?: number | null; feitaFraca?: number | null } {
+  if (remota?.feitaBoa != null || remota?.feitaFraca != null) {
+    return { feitaBoa: remota.feitaBoa ?? null, feitaFraca: remota.feitaFraca ?? null };
+  }
   const lembrada = guardadas?.[local.id];
   if (lembrada) return { feitaBoa: lembrada.boa, feitaFraca: lembrada.fraca };
   if (local.feitaBoa != null || local.feitaFraca != null) {
     return { feitaBoa: local.feitaBoa, feitaFraca: local.feitaFraca };
-  }
-  if (remota?.feitaBoa != null || remota?.feitaFraca != null) {
-    return { feitaBoa: remota.feitaBoa, feitaFraca: remota.feitaFraca };
   }
   return {};
 }
@@ -315,21 +391,19 @@ function mesclarEntradas(
       vistos.add(entrada.id);
       continue;
     }
-    if (!entradaPersistivel(entrada)) {
-      resultado.push(entrada);
-      vistos.add(entrada.id);
-    }
+    resultado.push(entrada);
+    vistos.add(entrada.id);
+    if (entradaPersistivel(entrada)) marcarSuja(entrada.id);
   }
 
   for (const entrada of remoto) {
-    if (!vistos.has(entrada.id)) {
-      resultado.push({
-        ...entrada,
-        observacao: entrada.observacao?.trim() || obsGuardadas[entrada.id] || undefined,
-        tipoCaixa: tipoCaixaGuardado(entrada, entrada, tipoGuardadas),
-        ...feitaDaEntrada(entrada, entrada, feitaGuardadas),
-      });
-    }
+    if (vistos.has(entrada.id) || pendentes.has(entrada.id)) continue;
+    resultado.push({
+      ...entrada,
+      observacao: entrada.observacao?.trim() || obsGuardadas[entrada.id] || undefined,
+      tipoCaixa: tipoCaixaGuardado(entrada, entrada, tipoGuardadas),
+      ...feitaDaEntrada(entrada, entrada, feitaGuardadas),
+    });
   }
 
   return mesmasEntradas(local, resultado) ? local : resultado;
@@ -338,14 +412,31 @@ function mesclarEntradas(
 function mesclarPedidos(
   local: PedidoCliente[],
   remoto: PedidoCliente[],
-  pendentes: Set<string>,
+  prioridade: Set<string>,
 ): PedidoCliente[] {
-  const porId = new Map(remoto.map((pedido) => [pedido.id, pedido]));
-  for (const id of pendentes) {
-    const localPedido = local.find((pedido) => pedido.id === id);
-    if (localPedido) porId.set(id, localPedido);
+  const remotoPorId = new Map(remoto.map((pedido) => [pedido.id, pedido]));
+  const vistos = new Set<string>();
+  const resultado: PedidoCliente[] = [];
+
+  for (const pedido of local) {
+    if (!pedidoPersistivel(pedido)) continue;
+    const remota = remotoPorId.get(pedido.id);
+    if (prioridade.has(pedido.id) || !remota) {
+      resultado.push(pedido);
+      vistos.add(pedido.id);
+      if (!remota) marcarPedidoSujo(pedido.id);
+      continue;
+    }
+    resultado.push(remota);
+    vistos.add(pedido.id);
   }
-  return [...porId.values()];
+
+  for (const pedido of remoto) {
+    if (vistos.has(pedido.id) || prioridade.has(pedido.id) || !pedidoPersistivel(pedido)) continue;
+    resultado.push(pedido);
+  }
+
+  return mesmosPedidos(local, resultado) ? local : resultado;
 }
 
 const PlanilhaContext = createContext<PlanilhaContextValue | undefined>(undefined);
@@ -354,9 +445,10 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   const { showError } = useToast();
   const { encerrarLiberacao } = useAuth();
   const [entradas, setEntradas] = useState<EntradaLancamento[]>(estadoInicialEntradas);
-  const [pedidos, setPedidos] = useState<PedidoCliente[]>(() =>
-    apiRemota ? [] : loadFromStorage("pedidos-v1", []),
-  );
+  const [pedidos, setPedidos] = useState<PedidoCliente[]>(() => {
+    if (apiRemota) return lerVista()?.pedidos ?? [];
+    return loadFromStorage("pedidos-v1", []);
+  });
   const [previsoes, setPrevisoes] = useState<PrevisaoFornecedor[]>(() =>
     loadFromStorage("previsoes-v1", []).filter(previsaoPersistivel),
   );
@@ -369,6 +461,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   const [statusBanco, setStatusBanco] = useState<StatusBanco>("conectando");
   const [gravadas, setGravadas] = useState<Record<string, EntradaLancamento>>({});
   const timers = useRef(new Map<string, number>());
+  const versaoSalva = useRef(new Map<string, number>());
   const bancoRef = useRef(false);
   const entradasRef = useRef(entradas);
   const pedidosRef = useRef(pedidos);
@@ -408,8 +501,29 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         const doBanco = dados.entradas ?? [];
         const pedidosBanco = dados.pedidos ?? [];
         if (!cancelado) {
-          setEntradas(completarLinhasVazias(doBanco, toISODate()));
-          setPedidos(pedidosBanco);
+          setEntradas((local) => {
+            const prioridade = idsComPrioridadeLocal();
+            const idsBanco = new Set(doBanco.map((entrada) => entrada.id));
+            for (const entrada of local) {
+              if (!idsBanco.has(entrada.id) && entradaPersistivel(entrada)) {
+                prioridade.add(entrada.id);
+                marcarSuja(entrada.id);
+              }
+            }
+            const mesclada = completarLinhasVazias(mesclarEntradas(local, doBanco, prioridade), toISODate());
+            const porId = new Map(doBanco.map((entrada) => [entrada.id, entrada]));
+            for (const entrada of mesclada) {
+              const remota = porId.get(entrada.id);
+              if (remota && anotacaoDiverge(entrada, remota)) marcarSuja(entrada.id);
+            }
+            entradasRef.current = mesclada;
+            return mesclada;
+          });
+          setPedidos((local) => {
+            const proxima = mesclarPedidos(local, pedidosBanco, idsComPrioridadePedido());
+            pedidosRef.current = proxima;
+            return proxima;
+          });
           registrarGravadas(doBanco);
           setStatusBanco("vivo");
         }
@@ -426,14 +540,27 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!usandoBanco) return;
     return ouvirSync((pacote) => {
-      setEntradas((local) => mesclarEntradas(local, pacote.entradas, idsPendentes()));
+      setEntradas((local) => {
+        const prioridade = idsComPrioridadeLocal();
+        const idsBanco = new Set(pacote.entradas.map((entrada) => entrada.id));
+        for (const entrada of local) {
+          if (!idsBanco.has(entrada.id) && entradaPersistivel(entrada)) {
+            prioridade.add(entrada.id);
+            marcarSuja(entrada.id);
+          }
+        }
+        const mesclada = mesclarEntradas(local, pacote.entradas, prioridade);
+        entradasRef.current = mesclada;
+        return mesclada;
+      });
       setPedidos((local) => {
-        const proxima = mesclarPedidos(local, pacote.pedidos ?? [], idsPendentes());
-        return mesmosPedidos(local, proxima) ? local : proxima;
+        const proxima = mesclarPedidos(local, pacote.pedidos ?? [], idsComPrioridadePedido());
+        pedidosRef.current = proxima;
+        return proxima;
       });
       setGravadas((prev) => {
         const next = { ...prev };
-        const pendentes = idsPendentes();
+        const pendentes = idsComPrioridadeLocal();
         let mudou = false;
         for (const entrada of pacote.entradas) {
           if (!pendentes.has(entrada.id) && entradaPersistivel(entrada)) {
@@ -448,6 +575,55 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       });
     });
   }, [usandoBanco]);
+
+  useEffect(() => {
+    guardarVista(entradasParaVista(entradas), pedidos);
+  }, [entradas, pedidos]);
+
+  useEffect(() => {
+    if (!usandoBanco) return;
+    for (const id of lerSujas()) {
+      const entrada = entradasRef.current.find((item) => item.id === id);
+      if (entrada) agendarSalvar(entrada);
+      else limparSuja(id);
+    }
+    const esperas: number[] = [];
+    let atraso = 0;
+    for (const id of lerPedidosSujos()) {
+      const pedido = pedidosRef.current.find((item) => item.id === id);
+      if (!pedido || !pedidoPersistivel(pedido)) {
+        limparPedidoSujo(id);
+        continue;
+      }
+      esperas.push(window.setTimeout(() => agendarSalvarPedido(pedido), atraso));
+      atraso += 40;
+    }
+    return () => {
+      for (const espera of esperas) window.clearTimeout(espera);
+    };
+  }, [usandoBanco]);
+
+  useEffect(() => {
+    const aoSair = () => {
+      guardarVista(entradasRef.current, pedidosRef.current);
+      if (!bancoRef.current) return;
+      for (const id of lerSujas()) {
+        const entrada = entradasRef.current.find((item) => item.id === id);
+        if (!entrada || !entradaPersistivel(entrada)) continue;
+        putAoSair(`/entradas/${entrada.id}`, {
+          ...paraApi(entrada),
+          autorizacaoToken: tokenLiberacao(entrada.id),
+        });
+      }
+      for (const id of lerPedidosSujos()) {
+        const pedido = pedidosRef.current.find((item) => item.id === id);
+        if (!pedido || !pedidoPersistivel(pedido)) continue;
+        putAoSair(`/pedidos/${pedido.id}`, pedido);
+      }
+    };
+    window.addEventListener("pagehide", aoSair);
+    return () => window.removeEventListener("pagehide", aoSair);
+  }, []);
 
   useEffect(() => {
     if (apiRemota || usandoBanco) return;
@@ -471,73 +647,149 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     saveToStorage("tipos-caixa-v1", tiposCaixa.filter(tipoCaixaPersistivel));
   }, [tiposCaixa]);
 
+  function publicar(proxima: EntradaLancamento[], id?: string) {
+    if (id) marcarSuja(id);
+    entradasRef.current = proxima;
+    guardarVista(proxima, pedidosRef.current);
+    if (id) {
+      const atualizada = proxima.find((entrada) => entrada.id === id);
+      if (atualizada) agendarSalvar(atualizada);
+    }
+    setEntradas(proxima);
+  }
+
   function agendarSalvar(entrada: EntradaLancamento) {
     if (!bancoRef.current) return;
     marcarPendente(entrada.id);
     const atual = timers.current.get(entrada.id);
     if (atual) window.clearTimeout(atual);
-    if (!entradaPersistivel(entrada)) {
-      void api
-        .delete(`/entradas/${entrada.id}`)
-        .then(() => {
-          setGravadas((prev) => {
-            const { [entrada.id]: _apagada, ...resto } = prev;
-            return resto;
-          });
-        })
-        .catch((erro) => {
-          if (erro instanceof ErroApi && erro.status === 403) {
-            const anterior = gravadasRef.current[entrada.id];
-            if (anterior) setEntradas((prev) => prev.map((item) => (item.id === entrada.id ? anterior : item)));
-            showError(erro.message);
-          }
-        })
-        .finally(() => limparPendente(entrada.id));
-      return;
-    }
+    const versao = (versaoSalva.current.get(entrada.id) ?? 0) + 1;
+    versaoSalva.current.set(entrada.id, versao);
+    const aindaEhEsta = () => versaoSalva.current.get(entrada.id) === versao;
     timers.current.set(
       entrada.id,
       window.setTimeout(() => {
-        const autorizacaoToken = tokenLiberacao(entrada.id);
+        timers.current.delete(entrada.id);
+        if (!aindaEhEsta()) return;
+        const tela = entradasRef.current.find((item) => item.id === entrada.id);
+        if (!tela) {
+          limparPendente(entrada.id);
+          return;
+        }
+        if (!entradaPersistivel(tela) && !gravadasRef.current[tela.id]) {
+          limparSuja(tela.id);
+          limparPendente(tela.id);
+          return;
+        }
+        const enviada = paraApi(tela);
+        const autorizacaoToken = tokenLiberacao(tela.id);
         void api
-          .put(`/entradas/${entrada.id}`, { ...paraApi(entrada), autorizacaoToken })
+          .put(`/entradas/${tela.id}`, { ...enviada, autorizacaoToken })
           .then(() => {
+            const agora = entradasRef.current.find((item) => item.id === entrada.id);
+            if (!aindaEhEsta() || (agora && JSON.stringify(paraApi(agora)) !== JSON.stringify(enviada))) {
+              if (agora) {
+                marcarSuja(agora.id);
+                agendarSalvar(agora);
+              }
+              return;
+            }
+            limparSuja(entrada.id);
             if (autorizacaoToken) {
               consumirLiberacao(entrada.id);
               encerrarLiberacao(entrada.id);
             }
-            setGravadas((prev) => ({ ...prev, [entrada.id]: paraApi(entrada) }));
+            setGravadas((prev) => ({ ...prev, [entrada.id]: enviada }));
           })
           .catch((erro) => {
-            if (erro instanceof ErroApi && (erro.status === 403 || erro.status === 401)) {
-              const anterior = gravadasRef.current[entrada.id];
-              if (anterior) setEntradas((prev) => prev.map((item) => (item.id === entrada.id ? anterior : item)));
+            if (!aindaEhEsta()) return;
+            if (erro instanceof ErroApi && (erro.status === 401 || erro.status === 403 || erro.status === 400)) {
               showError(erro.message);
+              return;
             }
+            window.setTimeout(() => {
+              if (!aindaEhEsta()) return;
+              const deNovo = entradasRef.current.find((item) => item.id === entrada.id);
+              if (deNovo) agendarSalvar(deNovo);
+            }, 2000);
           })
-          .finally(() => limparPendente(entrada.id));
+          .finally(() => {
+            if (aindaEhEsta()) limparPendente(entrada.id);
+          });
       }, 300),
     );
   }
 
+  function publicarPedidos(proxima: PedidoCliente[]) {
+    pedidosRef.current = proxima;
+    guardarVista(entradasParaVista(entradasRef.current), proxima);
+    setPedidos(proxima);
+  }
+
+  function invalidarSalvarPedido(id: string) {
+    const timer = timers.current.get(id);
+    if (timer) window.clearTimeout(timer);
+    timers.current.delete(id);
+    versaoSalva.current.set(id, (versaoSalva.current.get(id) ?? 0) + 1);
+    limparPedidoSujo(id);
+  }
+
   function agendarSalvarPedido(pedido: PedidoCliente) {
+    if (!pedidoPersistivel(pedido)) return;
+    marcarPedidoSujo(pedido.id);
     if (!bancoRef.current) return;
     marcarPendente(pedido.id);
     const atual = timers.current.get(pedido.id);
     if (atual) window.clearTimeout(atual);
-    if (!pedidoPersistivel(pedido)) {
-      void api.delete(`/pedidos/${pedido.id}`).finally(() => limparPendente(pedido.id));
-      return;
-    }
+    const versao = (versaoSalva.current.get(pedido.id) ?? 0) + 1;
+    versaoSalva.current.set(pedido.id, versao);
+    const aindaEhEsta = () => versaoSalva.current.get(pedido.id) === versao;
     timers.current.set(
       pedido.id,
       window.setTimeout(() => {
+        timers.current.delete(pedido.id);
+        if (!aindaEhEsta()) return;
+        const tela = pedidosRef.current.find((item) => item.id === pedido.id);
+        if (!tela || !pedidoPersistivel(tela)) {
+          limparPedidoSujo(pedido.id);
+          limparPendente(pedido.id);
+          return;
+        }
+        const enviado = { ...tela };
         void api
-          .put(`/pedidos/${pedido.id}`, pedido)
-          .catch((erro) => {
-            if (erro instanceof ErroApi) showError(erro.message);
+          .put<{ apagado?: boolean }>(`/pedidos/${tela.id}`, enviado)
+          .then((resposta) => {
+            const naTela = pedidosRef.current.find((item) => item.id === pedido.id);
+            if (!aindaEhEsta()) {
+              if (!naTela) void api.delete(`/pedidos/${pedido.id}`);
+              else if (pedidoPersistivel(naTela)) agendarSalvarPedido(naTela);
+              return;
+            }
+            if (resposta?.apagado) {
+              if (naTela && pedidoPersistivel(naTela)) agendarSalvarPedido(naTela);
+              return;
+            }
+            if (!naTela || JSON.stringify(naTela) !== JSON.stringify(enviado)) {
+              if (naTela && pedidoPersistivel(naTela)) agendarSalvarPedido(naTela);
+              return;
+            }
+            limparPedidoSujo(pedido.id);
           })
-          .finally(() => limparPendente(pedido.id));
+          .catch((erro) => {
+            if (!aindaEhEsta()) return;
+            if (erro instanceof ErroApi && (erro.status === 401 || erro.status === 403 || erro.status === 400)) {
+              showError(erro.message);
+              return;
+            }
+            window.setTimeout(() => {
+              if (!aindaEhEsta()) return;
+              const deNovo = pedidosRef.current.find((item) => item.id === pedido.id);
+              if (deNovo && pedidoPersistivel(deNovo)) agendarSalvarPedido(deNovo);
+            }, 2000);
+          })
+          .finally(() => {
+            if (aindaEhEsta()) limparPendente(pedido.id);
+          });
       }, 300),
     );
   }
@@ -560,8 +812,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       addEntrada: (dados) => {
         const id = generateId("ent");
         const entrada: EntradaLancamento = { destinos: [], ...dados, id };
-        setEntradas((prev) => [...prev, entrada]);
-        agendarSalvar(entrada);
+        publicar([...entradasRef.current, entrada], id);
         return id;
       },
       updateEntrada: (id, patch) => {
@@ -575,21 +826,24 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             "feitaFraca" in patch ? patch.feitaFraca : atual?.feitaFraca,
           );
         }
-        setEntradas((prev) => {
-          const proxima = prev.map((entrada) => (entrada.id === id ? { ...entrada, ...patch } : entrada));
-          const atualizada = proxima.find((entrada) => entrada.id === id);
-          if (atualizada) agendarSalvar(atualizada);
-          return proxima;
-        });
+        publicar(
+          entradasRef.current.map((entrada) => (entrada.id === id ? { ...entrada, ...patch } : entrada)),
+          id,
+        );
       },
       removeEntrada: (id) => {
         const timer = timers.current.get(id);
         if (timer) window.clearTimeout(timer);
         timers.current.delete(id);
+        limparSuja(id);
+        versaoSalva.current.set(id, (versaoSalva.current.get(id) ?? 0) + 1);
         lembrarObservacao(id, "");
         lembrarFeita(id, null, null);
         const snapshot = gravadasRef.current[id];
-        setEntradas((prev) => prev.filter((entrada) => entrada.id !== id));
+        const proxima = entradasRef.current.filter((entrada) => entrada.id !== id);
+        entradasRef.current = proxima;
+        guardarVista(proxima, pedidosRef.current);
+        setEntradas(proxima);
         if (bancoRef.current) {
           marcarPendente(id);
           void api
@@ -601,7 +855,12 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
               });
             })
             .catch((erro) => {
-              if (snapshot) setEntradas((prev) => [...prev, snapshot]);
+              if (snapshot) {
+                const volta = [...entradasRef.current, snapshot];
+                entradasRef.current = volta;
+                guardarVista(volta, pedidosRef.current);
+                setEntradas(volta);
+              }
               if (erro instanceof ErroApi) showError(erro.message);
             })
             .finally(() => limparPendente(id));
@@ -609,20 +868,18 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       },
       addDestino: (entradaId, destino) => {
         const novo = { ...destino, id: generateId("dest") };
-        setEntradas((prev) => {
-          const proxima = prev.map((entrada) =>
+        publicar(
+          entradasRef.current.map((entrada) =>
             entrada.id === entradaId
               ? { ...entrada, destinos: [...(entrada.destinos ?? []), novo] }
               : entrada,
-          );
-          const atualizada = proxima.find((entrada) => entrada.id === entradaId);
-          if (atualizada) agendarSalvar(atualizada);
-          return proxima;
-        });
+          ),
+          entradaId,
+        );
       },
       updateDestino: (entradaId, destinoId, patch) => {
-        setEntradas((prev) => {
-          const proxima = prev.map((entrada) =>
+        publicar(
+          entradasRef.current.map((entrada) =>
             entrada.id === entradaId
               ? {
                   ...entrada,
@@ -631,11 +888,9 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
                   ),
                 }
               : entrada,
-          );
-          const atualizada = proxima.find((entrada) => entrada.id === entradaId);
-          if (atualizada) agendarSalvar(atualizada);
-          return proxima;
-        });
+          ),
+          entradaId,
+        );
       },
       definirCaixa: (data, fornecedor, tipo, pegou) => {
         const nome = fornecedor.trim();
@@ -689,13 +944,13 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         );
         if (existente) {
           const atualizado = { ...existente, qtd: existente.qtd + dados.qtd };
-          setPedidos((prev) => prev.map((pedido) => (pedido.id === existente.id ? atualizado : pedido)));
+          publicarPedidos(pedidosRef.current.map((pedido) => (pedido.id === existente.id ? atualizado : pedido)));
           agendarSalvarPedido(atualizado);
           return existente.id;
         }
         const id = generateId("ped");
         const pedido: PedidoCliente = { ...dados, id };
-        setPedidos((prev) => [...prev, pedido]);
+        publicarPedidos([...pedidosRef.current, pedido]);
         agendarSalvarPedido(pedido);
         return id;
       },
@@ -709,9 +964,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         const quantidade = dados.qtd;
         const apagar = (lista: PedidoCliente[]) => {
           for (const pedido of lista) {
-            const timer = timers.current.get(pedido.id);
-            if (timer) window.clearTimeout(timer);
-            timers.current.delete(pedido.id);
+            invalidarSalvarPedido(pedido.id);
             if (bancoRef.current) {
               marcarPendente(pedido.id);
               void api.delete(`/pedidos/${pedido.id}`).finally(() => limparPendente(pedido.id));
@@ -722,7 +975,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           if (daLinha.length === 0) return;
           apagar(daLinha);
           const ids = new Set(daLinha.map((pedido) => pedido.id));
-          setPedidos((prev) => prev.filter((pedido) => !ids.has(pedido.id)));
+          publicarPedidos(pedidosRef.current.filter((pedido) => !ids.has(pedido.id)));
           return;
         }
         const tipo = daLinha[0]?.tipo || dados.tipo?.trim() || "BOM";
@@ -739,7 +992,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             tipo,
             qtd: quantidade,
           };
-          setPedidos((prev) => [...prev, pedido]);
+          publicarPedidos([...pedidosRef.current, pedido]);
           agendarSalvarPedido(pedido);
           return;
         }
@@ -747,18 +1000,16 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         const atualizado: PedidoCliente = { ...primeiro, qtd: quantidade, tipo };
         const idsResto = new Set(resto.map((pedido) => pedido.id));
         apagar(resto);
-        setPedidos((prev) =>
-          prev
+        publicarPedidos(
+          pedidosRef.current
             .filter((pedido) => !idsResto.has(pedido.id))
             .map((pedido) => (pedido.id === primeiro.id ? atualizado : pedido)),
         );
         agendarSalvarPedido(atualizado);
       },
       removePedido: (id) => {
-        const timer = timers.current.get(id);
-        if (timer) window.clearTimeout(timer);
-        timers.current.delete(id);
-        setPedidos((prev) => prev.filter((pedido) => pedido.id !== id));
+        invalidarSalvarPedido(id);
+        publicarPedidos(pedidosRef.current.filter((pedido) => pedido.id !== id));
         if (bancoRef.current) {
           marcarPendente(id);
           void api.delete(`/pedidos/${id}`).finally(() => limparPendente(id));
@@ -806,16 +1057,14 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         setPrevisoes((prev) => prev.filter((item) => item.id !== id));
       },
       removeDestino: (entradaId, destinoId) => {
-        setEntradas((prev) => {
-          const proxima = prev.map((entrada) =>
+        publicar(
+          entradasRef.current.map((entrada) =>
             entrada.id === entradaId
               ? { ...entrada, destinos: (entrada.destinos ?? []).filter((destino) => destino.id !== destinoId) }
               : entrada,
-          );
-          const atualizada = proxima.find((entrada) => entrada.id === entradaId);
-          if (atualizada) agendarSalvar(atualizada);
-          return proxima;
-        });
+          ),
+          entradaId,
+        );
       },
       garantirLinhasDoDia: (data, minimo = LINHAS_PADRAO) => {
         setEntradas((prev) => {

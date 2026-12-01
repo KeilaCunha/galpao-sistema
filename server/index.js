@@ -135,6 +135,10 @@ function mapEntrada(row, destinos = []) {
     preco: numero(row.preco),
     precoFraco: numero(row.preco_fraco),
     rendimentoExtra: numero(row.rendimento_extra) || undefined,
+    observacao: String(row.observacao ?? "").trim(),
+    feitaBoa: numero(row.feita_boa),
+    feitaFraca: numero(row.feita_fraca),
+    tipoCaixa: String(row.tipo_caixa ?? "").trim(),
     destinos,
   };
 }
@@ -493,6 +497,10 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     preco: numero(body.preco),
     precoFraco: numero(body.precoFraco),
     rendimentoExtra: numero(body.rendimentoExtra),
+    observacao: String(body.observacao ?? "").trim(),
+    feitaBoa: numero(body.feitaBoa),
+    feitaFraca: numero(body.feitaFraca),
+    tipoCaixa: String(body.tipoCaixa ?? "").trim(),
     destinos,
   };
   const antigas = await carregarEntradas();
@@ -554,8 +562,8 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     }));
   await comTransacao(async (cliente) => {
     await cliente.query(
-      `INSERT INTO entradas (id, data, produtor, mercadoria, qtd, preco, preco_fraco, rendimento_extra, atualizado_em)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+      `INSERT INTO entradas (id, data, produtor, mercadoria, qtd, preco, preco_fraco, rendimento_extra, observacao, feita_boa, feita_fraca, tipo_caixa, atualizado_em)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
        ON CONFLICT (id) DO UPDATE SET
          data = EXCLUDED.data,
          produtor = EXCLUDED.produtor,
@@ -564,6 +572,10 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
          preco = EXCLUDED.preco,
          preco_fraco = EXCLUDED.preco_fraco,
          rendimento_extra = EXCLUDED.rendimento_extra,
+         observacao = EXCLUDED.observacao,
+         feita_boa = EXCLUDED.feita_boa,
+         feita_fraca = EXCLUDED.feita_fraca,
+         tipo_caixa = EXCLUDED.tipo_caixa,
          atualizado_em = NOW()`,
       [
         id,
@@ -574,6 +586,10 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
         numero(nova.preco),
         numero(nova.precoFraco),
         numero(nova.rendimentoExtra),
+        nova.observacao ?? "",
+        numero(nova.feitaBoa),
+        numero(nova.feitaFraca),
+        nova.tipoCaixa ?? "",
       ],
     );
     await cliente.query("DELETE FROM destinos WHERE entrada_id = $1", [id]);
@@ -642,10 +658,7 @@ app.put("/api/pedidos/:id", ...autenticado, exigirPermissao("pedidos"), wrap(asy
     qtd: Number(body.qtd) || 0,
   };
   if (!pedidoPreenchido(pedido) || !pedido.data) {
-    await query("DELETE FROM pedidos WHERE id = $1", [id]);
-    await tocarVersao();
-    res.json({ ok: true, id, apagado: true });
-    return;
+    throw new FalhaAuth(400, "Pedido incompleto. Não apaguei o que já estava gravado.");
   }
   await query(
     `INSERT INTO pedidos (id, data, cliente, mercadoria, tipo, qtd)

@@ -16,6 +16,7 @@ preview/
 *.pfx
 *.p12
 server/fiscal/arquivos/
+backups/
 
 # Editor directories and files
 .vscode/*

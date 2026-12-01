@@ -43,8 +43,17 @@ CREATE TABLE IF NOT EXISTS entradas (
   preco NUMERIC,
   preco_fraco NUMERIC,
   rendimento_extra NUMERIC,
+  observacao TEXT NOT NULL DEFAULT '',
+  feita_boa NUMERIC,
+  feita_fraca NUMERIC,
+  tipo_caixa TEXT NOT NULL DEFAULT '',
   atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE entradas ADD COLUMN IF NOT EXISTS observacao TEXT NOT NULL DEFAULT '';
+ALTER TABLE entradas ADD COLUMN IF NOT EXISTS feita_boa NUMERIC;
+ALTER TABLE entradas ADD COLUMN IF NOT EXISTS feita_fraca NUMERIC;
+ALTER TABLE entradas ADD COLUMN IF NOT EXISTS tipo_caixa TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS destinos (
   id TEXT PRIMARY KEY,
