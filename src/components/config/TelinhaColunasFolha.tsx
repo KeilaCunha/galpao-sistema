@@ -1,6 +1,17 @@
 import type { VisibilidadeFolha } from "../../utils/permissoes";
 import { ROTULOS_COLUNA_FOLHA } from "../../utils/permissoes";
 
+function bordaDoItem(i: number): string {
+  return [
+    i % 2 === 0 ? "border-l-0" : "border-l",
+    i % 4 === 0 ? "sm:border-l-0" : "sm:border-l",
+    i % 7 === 0 ? "lg:border-l-0" : "lg:border-l",
+    i >= 2 ? "border-t" : "border-t-0",
+    i >= 4 ? "sm:border-t" : "sm:border-t-0",
+    "lg:border-t-0",
+  ].join(" ");
+}
+
 export function TelinhaColunasFolha({
   valor,
   onChange,
@@ -16,7 +27,7 @@ export function TelinhaColunasFolha({
         <p className="text-[11px] font-bold uppercase tracking-widest text-neutral-500">Folha do dia</p>
         <p className="text-[10px] text-neutral-400">Clique na coluna para esconder ou mostrar</p>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7">
         {ROTULOS_COLUNA_FOLHA.map((item, i) => {
           const ligada = valor[item.chave];
           return (
@@ -26,9 +37,7 @@ export function TelinhaColunasFolha({
               disabled={somenteLeitura || !onChange}
               title={item.detalhe}
               onClick={() => onChange?.({ ...valor, [item.chave]: !ligada })}
-              className={`flex flex-col items-center justify-center gap-0.5 border-neutral-200 px-2 py-3 text-center ${
-                i > 0 ? "border-l" : ""
-              } ${i >= 2 ? "border-t sm:border-t-0" : ""} ${i >= 3 ? "lg:border-t-0" : ""} ${
+              className={`flex flex-col items-center justify-center gap-0.5 border-neutral-200 px-2 py-3 text-center ${bordaDoItem(i)} ${
                 ligada
                   ? "bg-white text-neutral-800"
                   : "bg-neutral-100 text-neutral-400 line-through"

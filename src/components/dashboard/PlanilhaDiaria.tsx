@@ -66,6 +66,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
   const [compararAberto, setCompararAberto] = useState(false);
   const [resumoId, setResumoId] = useState<string | null>(null);
   const podeEditarFeita = ehResponsavel(usuario) || modoLivre;
+  const veResumo = verColuna("resumo");
   const sentinelaRef = useRef<HTMLDivElement>(null);
 
   const filtrando = Boolean(filtroProdutor.trim() || filtroMercadoria.trim() || filtroCliente.trim());
@@ -292,7 +293,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                           <p className="mt-0.5 text-xs font-medium text-danger-500">falta fazer {sobra}</p>
                         )}
                         {(status === "completo" || status === "excedente") && (
-                          <SeloCompleto onResumo={() => setResumoId(linha.id)} />
+                          <SeloCompleto mostrarResumo={veResumo} onResumo={() => setResumoId(linha.id)} />
                         )}
                         {rendeu > 0 && (
                           <p className="text-xs font-medium text-brand-600">
@@ -352,7 +353,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                           <p className="mt-0.5 text-xs font-medium text-danger-500">falta fazer {sobra}</p>
                         )}
                         {(status === "completo" || status === "excedente") && (
-                          <SeloCompleto onResumo={() => setResumoId(linha.id)} />
+                          <SeloCompleto mostrarResumo={veResumo} onResumo={() => setResumoId(linha.id)} />
                         )}
                         {rendeu > 0 && (
                           <p className="text-xs font-medium text-brand-600">
@@ -478,7 +479,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
       </div>
 
       <ResumoCargaModal
-        open={!!resumoId}
+        open={veResumo && !!resumoId}
         data={data}
         linha={linhas.find((linha) => linha.id === resumoId) ?? null}
         onClose={() => setResumoId(null)}
@@ -523,19 +524,21 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
   );
 }
 
-function SeloCompleto({ onResumo }: { onResumo: () => void }) {
+function SeloCompleto({ onResumo, mostrarResumo }: { onResumo: () => void; mostrarResumo: boolean }) {
   return (
     <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-success-600">
       completo
-      <button
-        type="button"
-        onClick={onResumo}
-        className="inline-flex items-center gap-0.5 rounded border border-success-200 bg-success-50 px-1.5 py-0.5 text-[11px] font-semibold text-success-700 hover:bg-success-100"
-        title="Ver a data e para quem foi esta carga"
-      >
-        <ClipboardList size={12} />
-        resumo
-      </button>
+      {mostrarResumo && (
+        <button
+          type="button"
+          onClick={onResumo}
+          className="inline-flex items-center gap-0.5 rounded border border-success-200 bg-success-50 px-1.5 py-0.5 text-[11px] font-semibold text-success-700 hover:bg-success-100"
+          title="Ver a data e para quem foi esta carga"
+        >
+          <ClipboardList size={12} />
+          resumo
+        </button>
+      )}
     </p>
   );
 }

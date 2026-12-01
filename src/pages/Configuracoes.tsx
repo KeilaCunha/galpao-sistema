@@ -483,7 +483,7 @@ function PainelColunas({
       <div className="rounded-2xl border border-neutral-200 bg-white p-5">
         <h3 className="text-sm font-bold text-neutral-800">O que cada um vê na folha do dia</h3>
         <p className="mt-1 text-sm text-neutral-600">
-          O administrador sempre vê tudo, inclusive o preço. No operador, desligue a coluna que não deve aparecer — por exemplo, deixar produtor, quantidade, qtd feita, mercadoria e destino, e esconder o preço.
+          O administrador sempre vê tudo, inclusive o preço e o resumo da carga. No operador, clique para esconder o que não deve aparecer. O resumo começa oculto: deixe visível só para quem pode abrir a carga completa.
         </p>
       </div>
       {operadores.length === 0 ? (

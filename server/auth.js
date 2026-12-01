@@ -42,6 +42,7 @@ export const COLUNAS_FOLHA_TODAS = {
   mercadoria: true,
   preco: true,
   destino: true,
+  resumo: true,
 };
 
 export const COLUNAS_FOLHA_OPERADOR = {
@@ -51,6 +52,7 @@ export const COLUNAS_FOLHA_OPERADOR = {
   mercadoria: true,
   preco: false,
   destino: true,
+  resumo: false,
 };
 
 export class FalhaAuth extends Error {

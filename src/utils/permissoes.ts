@@ -16,7 +16,7 @@ export type ChavePermissao =
 
 export type CampoTrava = "qtd" | "produtor" | "mercadoria" | "preco" | "destinos";
 
-export type ChaveColunaFolha = "produtor" | "qtd" | "qtdFeita" | "mercadoria" | "preco" | "destino";
+export type ChaveColunaFolha = "produtor" | "qtd" | "qtdFeita" | "mercadoria" | "preco" | "destino" | "resumo";
 
 export interface Permissoes {
   folha: boolean;
@@ -46,6 +46,7 @@ export interface VisibilidadeFolha {
   mercadoria: boolean;
   preco: boolean;
   destino: boolean;
+  resumo: boolean;
 }
 
 export interface Usuario {
@@ -99,6 +100,7 @@ export const COLUNAS_FOLHA_TODAS: VisibilidadeFolha = {
   mercadoria: true,
   preco: true,
   destino: true,
+  resumo: true,
 };
 
 /** Operador vê a folha para lançar, mas o preço fica só com o responsável. */
@@ -109,6 +111,7 @@ export const COLUNAS_FOLHA_OPERADOR: VisibilidadeFolha = {
   mercadoria: true,
   preco: false,
   destino: true,
+  resumo: false,
 };
 
 export const ROTULOS_PERMISSAO: { chave: ChavePermissao; titulo: string; detalhe: string }[] = [
@@ -129,6 +132,7 @@ export const ROTULOS_COLUNA_FOLHA: { chave: ChaveColunaFolha; titulo: string; de
   { chave: "mercadoria", titulo: "Mercadoria", detalhe: "O produto da linha." },
   { chave: "preco", titulo: "Preço", detalhe: "Os dois preços e o valor a pagar." },
   { chave: "destino", titulo: "Destino", detalhe: "Para onde foram as caixas." },
+  { chave: "resumo", titulo: "Resumo", detalhe: "O botão que abre a carga completa, com a data e para quem foi." },
 ];
 
 export const ROTULOS_TRAVA: { chave: CampoTrava; titulo: string; detalhe: string }[] = [
