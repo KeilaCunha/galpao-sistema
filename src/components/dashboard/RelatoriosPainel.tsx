@@ -4,8 +4,16 @@ import { baixarBackup } from "../../api/http";
 import { useData } from "../../context/DataContext";
 import { usePlanilha } from "../../context/PlanilhaContext";
 import { useToast } from "../../context/ToastContext";
+import {
+  calcularSobra,
+  partesFeitoFolha,
+  partesFeitoTotais,
+  resumoQtdFeita,
+  statusQtdFeita,
+  type ParteFeitoFolha,
+} from "../../utils/destino";
 import { formatDate, formatParPreco, toISODate } from "../../utils/format";
-import { montarRelatorioFornecedor, montarRelatorioOperacao, montarRelatorioSobra } from "../../utils/relatorio";
+import { montarRelatorioFornecedor, montarRelatorioOperacao, montarRelatorioSobra, type LinhaFornecedor } from "../../utils/relatorio";
 import { imprimirRelatorioFornecedor, imprimirRelatorioOperacao, imprimirRelatorioSobra } from "../../utils/relatorioPdf";
 import { Autocomplete } from "../ui/Autocomplete";
 import { Button } from "../ui/Button";
@@ -330,7 +338,9 @@ function PreviewFornecedor({
                       {linha.observacao ? <p className="mt-0.5 text-xs italic text-neutral-500">{linha.observacao}</p> : null}
                     </td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">{linha.veio}</td>
-                    <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">{linha.boa + linha.fraca}</td>
+                    <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left">
+                      <FeitoFolha linha={linha} />
+                    </td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">
                       {formatParPreco(linha.preco, linha.precoFraco)}
                     </td>
@@ -350,7 +360,9 @@ function PreviewFornecedor({
                 <tr className="border-t-2 border-neutral-800">
                   <td className="w-px whitespace-nowrap px-4 py-2.5 pr-2 font-bold text-neutral-800">Total {grupo.produtor}</td>
                   <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left font-bold tabular-nums">{grupo.veio}</td>
-                  <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left font-bold tabular-nums">{feitoGrupo}</td>
+                  <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left font-bold tabular-nums">
+                    <MarcacaoFeito partes={partesFeitoTotais(grupo.boa, grupo.fraca, grupo.perda)} />
+                  </td>
                   <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5" />
                   <td className="border-l border-neutral-300 px-3 py-2.5" />
                 </tr>
@@ -440,6 +452,54 @@ function PreviewSobra({
           </table>
         </section>
       ))}
+    </div>
+  );
+}
+
+function MarcacaoFeito({ partes }: { partes: ParteFeitoFolha[] }) {
+  if (partes.length === 0) return <span className="font-normal text-neutral-400">—</span>;
+  return (
+    <>
+      {partes.map((parte, i) => (
+        <span
+          key={`${parte.sup ?? (parte.perda ? "perda" : "boa")}-${i}`}
+          className={parte.perda ? "text-danger-500" : parte.sup === "fr" ? "text-warning-600" : undefined}
+        >
+          {i > 0 ? " + " : ""}
+          {parte.n}
+          {parte.sup ? <sup className="text-[10px] font-extrabold">{parte.sup}</sup> : null}
+          {parte.perda ? " perda" : null}
+        </span>
+      ))}
+    </>
+  );
+}
+
+function FeitoFolha({ linha }: { linha: LinhaFornecedor }) {
+  const args = {
+    mercadoria: linha.mercadoria,
+    destinos: linha.destinosFeito,
+    qtd: linha.veio,
+    feitaBoa: linha.feitaBoa,
+    feitaFraca: linha.feitaFraca,
+    rendimentoExtra: linha.rendimentoExtra,
+  };
+  const partes = partesFeitoFolha(args);
+  const resumo = resumoQtdFeita(args);
+  const status = statusQtdFeita(linha.veio, resumo);
+  const sobra = calcularSobra(linha.veio, resumo);
+  if (partes.length === 0) return <span className="text-neutral-400">—</span>;
+  return (
+    <div className="leading-tight">
+      <p className="whitespace-nowrap font-semibold text-neutral-800">
+        <MarcacaoFeito partes={partes} />
+      </p>
+      {status === "parcial" && (
+        <p className="mt-0.5 whitespace-nowrap text-xs font-medium text-danger-500">falta fazer {sobra}</p>
+      )}
+      {(status === "completo" || status === "excedente") && (
+        <p className="mt-0.5 whitespace-nowrap text-xs font-medium text-success-600">completo</p>
+      )}
     </div>
   );
 }

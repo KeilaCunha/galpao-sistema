@@ -2,9 +2,17 @@ import type { DestinoEntrada } from "../types";
 import { abrevCliente } from "./abrev";
 import type { RelatorioCaixas } from "./caixas";
 import { abrevTipo, destinoEhSobra, qtdDestino, tipoEhFraco, tipoEhPerda } from "./classificacao";
+import {
+  calcularSobra,
+  partesFeitoFolha,
+  partesFeitoTotais,
+  resumoQtdFeita,
+  statusQtdFeita,
+  type ParteFeitoFolha,
+} from "./destino";
 import { formatDate, formatParPreco } from "./format";
 import type { LinhaComparacaoMercadoria } from "./pedido";
-import type { RelatorioFornecedor, RelatorioOperacao, RelatorioSobra } from "./relatorio";
+import type { LinhaFornecedor, RelatorioFornecedor, RelatorioOperacao, RelatorioSobra } from "./relatorio";
 
 function esc(valor: string): string {
   return valor
@@ -47,7 +55,14 @@ function estilos(): string {
       table.folha th.preco, table.folha td.preco,
       table.folha th.destino, table.folha td.destino { border-left: 1px solid #a3a3a3; padding-left: 10px; padding-right: 10px; }
       table.folha th.veio, table.folha td.veio { width: 1%; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
-      table.folha th.feito, table.folha td.feito { width: 1%; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+      table.folha th.feito { width: 1%; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+      table.folha td.feito { width: 1%; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .feito-linha { white-space: nowrap; font-weight: 700; }
+      .feito-fr { color: #d97706; }
+      .feito-perda { color: #dc2626; }
+      .feito-ok { margin-top: 2px; font-size: 10px; font-weight: 600; color: #16a34a; white-space: nowrap; }
+      .feito-falta { margin-top: 2px; font-size: 10px; font-weight: 600; color: #dc2626; white-space: nowrap; }
+      .feito sup { font-size: 9px; font-weight: 800; }
       table.folha th.preco, table.folha td.preco { width: 1%; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
       .chips { display: flex; flex-wrap: wrap; gap: 4px; }
       .chip { display: inline-flex; align-items: center; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #15803d; }
@@ -177,19 +192,51 @@ function chipsDestino(destinos: DestinoEntrada[]): string {
   return chips.length ? `<div class="chips">${chips.join("")}</div>` : `<span class="vazio">—</span>`;
 }
 
+function htmlMarcacaoFeito(partes: ParteFeitoFolha[]): string {
+  if (partes.length === 0) return `<span class="vazio">—</span>`;
+  return partes
+    .map((parte, i) => {
+      const sep = i > 0 ? " + " : "";
+      if (parte.perda) return `${sep}<span class="feito-perda">${parte.n} perda</span>`;
+      const cls = parte.sup === "fr" ? ' class="feito-fr"' : "";
+      const sup = parte.sup ? `<sup>${esc(parte.sup)}</sup>` : "";
+      return `${sep}<span${cls}>${parte.n}${sup}</span>`;
+    })
+    .join("");
+}
+
+function htmlFeitoFolha(linha: LinhaFornecedor): string {
+  const args = {
+    mercadoria: linha.mercadoria,
+    destinos: linha.destinosFeito,
+    qtd: linha.veio,
+    feitaBoa: linha.feitaBoa,
+    feitaFraca: linha.feitaFraca,
+    rendimentoExtra: linha.rendimentoExtra,
+  };
+  const partes = partesFeitoFolha(args);
+  if (partes.length === 0) return `<span class="vazio">—</span>`;
+  const resumo = resumoQtdFeita(args);
+  const status = statusQtdFeita(linha.veio, resumo);
+  const sobra = calcularSobra(linha.veio, resumo);
+  let extra = "";
+  if (status === "parcial") extra = `<div class="feito-falta">falta fazer ${sobra}</div>`;
+  if (status === "completo" || status === "excedente") extra = `<div class="feito-ok">completo</div>`;
+  return `<div class="feito-linha">${htmlMarcacaoFeito(partes)}</div>${extra}`;
+}
+
 export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
   const titulo = "Relatório por fornecedor";
   const feitoTotal = relatorio.grupos.reduce((soma, grupo) => soma + grupo.boa + grupo.fraca, 0);
   const grupos = relatorio.grupos
     .map((grupo) => {
-      const feitoGrupo = grupo.boa + grupo.fraca;
       const linhas = grupo.linhas
         .map(
           (linha) => `
           <tr>
             <td class="mercadoria">${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
             <td class="veio">${linha.veio}</td>
-            <td class="feito">${linha.boa + linha.fraca}</td>
+            <td class="feito">${htmlFeitoFolha(linha)}</td>
             <td class="preco">${esc(formatParPreco(linha.preco, linha.precoFraco))}</td>
             <td class="destino">${chipsDestino(linha.destinos)}</td>
           </tr>`,
@@ -213,7 +260,7 @@ export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
               <tr>
                 <td class="mercadoria">Total ${esc(grupo.produtor)}</td>
                 <td class="veio">${grupo.veio}</td>
-                <td class="feito">${feitoGrupo}</td>
+                <td class="feito">${htmlMarcacaoFeito(partesFeitoTotais(grupo.boa, grupo.fraca, grupo.perda))}</td>
                 <td class="preco"></td>
                 <td class="destino"></td>
               </tr>

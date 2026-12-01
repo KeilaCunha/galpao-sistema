@@ -50,7 +50,11 @@ export interface LinhaFornecedor {
   precoFraco: number | null;
   valor: number;
   destinos: DestinoEntrada[];
+  destinosFeito: DestinoEntrada[];
   observacao?: string;
+  rendimentoExtra?: number;
+  feitaBoa?: number | null;
+  feitaFraca?: number | null;
 }
 
 export function valorPagarFornecedor(
@@ -220,7 +224,11 @@ export function montarRelatorioFornecedor(
       precoFraco,
       valor: valorPagarFornecedor(resultado.boa, resultado.fraca, preco, precoFraco),
       destinos: destinosDaFolhaCarga(entrada),
+      destinosFeito: destinosDa(entrada),
       observacao: entrada.observacao?.trim() || undefined,
+      rendimentoExtra: entrada.rendimentoExtra,
+      feitaBoa: entrada.feitaBoa,
+      feitaFraca: entrada.feitaFraca,
     };
     const grupo = grupos.get(produtor) ?? {
       produtor,

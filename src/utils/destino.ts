@@ -1,5 +1,5 @@
 import type { DestinoEntrada, LinhaPlanilha } from "../types";
-import { destinoEhSobra, qtdDestino } from "./classificacao";
+import { destinoEhSobra, ehTomate, qtdDestino, resumoFeitaTomate } from "./classificacao";
 import { addDays } from "./format";
 
 /** Só conta como lançado quando tem quantidade ou motivo — cliente sozinho é rascunho. */
@@ -212,4 +212,50 @@ export function extraDeFeita(
   const feito = feitoBoa + feitoFraca;
   const teto = Math.max(qtd ?? 0, base.boa + base.fraca + reserva);
   return Math.max(0, feito - teto);
+}
+
+export interface ParteFeitoFolha {
+  n: number;
+  sup?: string;
+  perda?: boolean;
+}
+
+export function partesFeitoFolha(linha: {
+  mercadoria: string;
+  destinos: DestinoEntrada[];
+  qtd: number | null;
+  feitaBoa?: number | null;
+  feitaFraca?: number | null;
+  rendimentoExtra?: number;
+}): ParteFeitoFolha[] {
+  if (ehTomate(linha.mercadoria)) {
+    const reserva = linha.destinos
+      .filter((destino) => destinoEhSobra(destino))
+      .reduce((soma, destino) => soma + (qtdDestino(destino) ?? 0), 0);
+    const extra = Math.max(0, (linha.rendimentoExtra ?? 0) - reserva);
+    const base = resumoFeitaTomate(linha.destinos, linha.qtd);
+    const feita = { ...base, bom: base.bom + extra };
+    const partes: ParteFeitoFolha[] = [];
+    if (feita.bom > 0) partes.push({ n: feita.bom });
+    if (feita.aa > 0) partes.push({ n: feita.aa, sup: "aa" });
+    if (feita.a > 0) partes.push({ n: feita.a, sup: "a" });
+    if (feita.fr > 0) partes.push({ n: feita.fr, sup: "fr" });
+    if (feita.perda > 0) partes.push({ n: feita.perda, perda: true });
+    return partes;
+  }
+
+  const resumo = resumoQtdFeita(linha);
+  if (resumo.boa <= 0 && resumo.fraca <= 0 && resumo.perda <= 0) return [];
+  const partes: ParteFeitoFolha[] = [{ n: resumo.boa }];
+  if (resumo.fraca > 0) partes.push({ n: resumo.fraca, sup: "fr" });
+  if (resumo.perda > 0) partes.push({ n: resumo.perda, perda: true });
+  return partes;
+}
+
+export function partesFeitoTotais(boa: number, fraca: number, perda: number): ParteFeitoFolha[] {
+  if (boa <= 0 && fraca <= 0 && perda <= 0) return [];
+  const partes: ParteFeitoFolha[] = [{ n: boa }];
+  if (fraca > 0) partes.push({ n: fraca, sup: "fr" });
+  if (perda > 0) partes.push({ n: perda, perda: true });
+  return partes;
 }
