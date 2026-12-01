@@ -2,11 +2,11 @@ import { useMemo, useState } from "react";
 import { ErroApi } from "../../api/http";
 import { useData } from "../../context/DataContext";
 import { useToast } from "../../context/ToastContext";
-import { baixarDanfe, definirRecebimento, emitirNota } from "../../modules/fiscal/api";
+import { baixarDanfe, emitirNota } from "../../modules/fiscal/api";
 import { montarClientesSaida, valorCaixaNaData, type ValorCaixa } from "../../modules/fiscal/saidas";
 import type { DestinatarioFiscal, NotaFiscalResumo } from "../../modules/fiscal/tipos";
 import type { EntradaLancamento } from "../../types";
-import { formatCurrency, formatPreco, parsePreco } from "../../utils/format";
+import { formatCurrency, formatDate, formatPreco, parsePreco } from "../../utils/format";
 import { Button } from "../ui/Button";
 
 const VAZIO: DestinatarioFiscal = {
@@ -21,11 +21,6 @@ const VAZIO: DestinatarioFiscal = {
   cep: "",
 };
 
-function diaCurto(iso: string) {
-  const [, mes, dia] = iso.split("-");
-  return dia && mes ? `${dia}/${mes}` : iso;
-}
-
 function textoErro(erro: unknown, fallback = "Não deu para concluir agora.") {
   return erro instanceof ErroApi ? erro.message : fallback;
 }
@@ -39,19 +34,23 @@ export function SaidaClientes({
   dia,
   notas,
   precos,
+  envios,
   destinatarios,
   podeEmitir,
   onEmitida,
   onPreco,
+  onEnviar,
 }: {
   entradas: EntradaLancamento[];
   dia: string;
   notas: NotaFiscalResumo[];
   precos: ValorCaixa[];
+  envios: { cliente: string; data: string }[];
   destinatarios: DestinatarioFiscal[];
   podeEmitir: boolean;
   onEmitida: () => Promise<void>;
   onPreco: (data: string, mercadoria: string, valor: number | null) => Promise<void>;
+  onEnviar: (cliente: string, datas: string[]) => Promise<void>;
 }) {
   const { clientes } = useData();
   const { showError, showSuccess } = useToast();
@@ -61,6 +60,7 @@ export function SaidaClientes({
   const [destino, setDestino] = useState<DestinatarioFiscal>(VAZIO);
   const [formulario, setFormulario] = useState(false);
   const [baixando, setBaixando] = useState("");
+  const [enviando, setEnviando] = useState("");
   const [digitado, setDigitado] = useState<Record<string, string>>({});
 
   const grupos = useMemo(() => montarClientesSaida(entradas), [entradas]);
@@ -74,15 +74,16 @@ export function SaidaClientes({
     }
     return marcas;
   }, [notas]);
+  const enviados = useMemo(() => new Set(envios.map((item) => chaveDia(item.cliente, item.data))), [envios]);
   const visiveis = useMemo(
     () =>
       grupos
         .map((grupo) => ({
           ...grupo,
-          notas: grupo.notas.filter((nota) => !pagos.has(chaveDia(grupo.cliente, nota.data))),
+          notas: grupo.notas.filter((nota) => !pagos.has(chaveDia(grupo.cliente, nota.data)) && !enviados.has(chaveDia(grupo.cliente, nota.data))),
         }))
         .filter((grupo) => grupo.notas.length > 0),
-    [grupos, pagos],
+    [grupos, pagos, enviados],
   );
   const notasPorDia = useMemo(() => {
     const mapa = new Map<string, NotaFiscalResumo>();
@@ -117,13 +118,15 @@ export function SaidaClientes({
     });
   }
 
-  async function marcar(cliente: string, datas: string[], recebido: boolean) {
+  async function enviar(cliente: string, datas: string[]) {
     if (!datas.length) return;
+    setEnviando(cliente);
     try {
-      await definirRecebimento({ cliente, datas, recebido });
-      await onEmitida();
+      await onEnviar(cliente, datas);
     } catch (erro) {
-      showError(textoErro(erro));
+      showError(textoErro(erro, "Não deu para enviar ao financeiro."));
+    } finally {
+      setEnviando("");
     }
   }
 
@@ -183,7 +186,7 @@ export function SaidaClientes({
     return (
       <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-12 text-center text-sm text-neutral-500">
         {grupos.length > 0
-          ? "As notas emitidas e recebidas saíram daqui. Elas ficam em Consultar pagamentos."
+          ? "As notas enviadas estão na aba Financeiro."
           : "Nenhum cliente com destino. Informe o destino na folha do dia para ele aparecer aqui."}
       </div>
     );
@@ -237,7 +240,7 @@ export function SaidaClientes({
                         </label>
                         <span className="min-w-0 flex-1">
                           <span className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-neutral-800">Nota do dia {diaCurto(nota.data)}</span>
+                            <span className="text-sm font-bold text-neutral-800">Nota do dia {formatDate(nota.data)}</span>
                             <span className="text-xs font-semibold text-neutral-400">
                               {nota.caixas} cx
                               {emitida && (
@@ -286,20 +289,28 @@ export function SaidaClientes({
                   );
                 })}
                 <div className="flex flex-wrap items-center gap-3 border-t border-neutral-100 px-4 py-3">
-                  <button
-                    type="button"
-                    disabled={!podeEmitir || (diasEmitidos.length === 0 && selecionadas.length === 0)}
-                    onClick={() => void marcar(
-                      grupo.cliente,
-                      diasEmitidos.length > 0
-                        ? diasEmitidos
-                        : selecionadas.map((item) => item.split("|")[1]),
-                      true,
-                    )}
-                    className="inline-flex h-9 items-center rounded-lg bg-success-500 px-3 text-sm font-bold text-white hover:bg-success-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  <Button
+                    size="sm"
+                    disabled={!podeEmitir || enviando === grupo.cliente}
+                    onClick={() => {
+                      const datas = selecionadas.length > 0 ? selecionadas.map((item) => item.split("|")[1]) : grupo.notas.map((nota) => nota.data);
+                      const semPreco = datas.some((data) => {
+                        const nota = grupo.notas.find((item) => item.data === data);
+                        return nota?.itens.some((item) => {
+                          const chave = `${data.slice(0, 10)}|${item.mercadoria.trim().toLocaleLowerCase("pt-BR")}`;
+                          const valor = digitado[chave] == null ? valorCaixaNaData(precos, data, item.mercadoria) : parsePreco(digitado[chave]);
+                          return valor == null;
+                        });
+                      });
+                      if (semPreco) {
+                        showError("Preencha o valor da caixa antes de enviar.");
+                        return;
+                      }
+                      void enviar(grupo.cliente, datas);
+                    }}
                   >
-                    Recebido
-                  </button>
+                    {enviando === grupo.cliente ? "Enviando…" : "Salvar e enviar para financeiro"}
+                  </Button>
                   {!formulario ? (
                     !todosJaEmitidos && (
                       <Button

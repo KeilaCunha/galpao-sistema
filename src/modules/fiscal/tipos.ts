@@ -112,6 +112,13 @@ export interface PainelFiscal {
   vendas: VendaFiscal[];
   notas: NotaFiscalResumo[];
   recebimentos: { cliente: string; data: string; recebido: boolean }[];
+  envios: {
+    cliente: string;
+    data: string;
+    valor: number;
+    recebido: boolean;
+    itens?: { mercadoria: string; quantidade: number; valor: number }[];
+  }[];
   precos: { data: string; mercadoria: string; valor: number }[];
   entradas: LancamentoEntrada[];
 }
