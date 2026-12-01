@@ -321,11 +321,29 @@ export function saidasDerivadas(entradas: EntradaLancamento[]): SaidaLancamento[
   );
 }
 
-/** Folha do dia: só as linhas lançadas naquela data. Sobra de outro dia fica no dia da entrada e na aba Sobras. */
+function linhaComCarga(entrada: EntradaLancamento): boolean {
+  if (entrada.produtor.trim() || entrada.mercadoria.trim() || entrada.qtd > 0) return true;
+  if ((entrada.preco ?? 0) > 0 || (entrada.precoFraco ?? 0) > 0) return true;
+  if (entrada.observacao?.trim() || entrada.feitaBoa != null || entrada.feitaFraca != null) return true;
+  return (entrada.destinos ?? []).some(
+    (destino) =>
+      destino.cliente.trim() ||
+      (destino.motivo ?? "").trim() ||
+      (destino.boa ?? 0) > 0 ||
+      (destino.fraca ?? 0) > 0 ||
+      (destino.perda ?? 0) > 0,
+  );
+}
+
+/** Folha do dia: carga anotada em cima, linha em branco só no fim. */
 export function montarLinhas(entradas: EntradaLancamento[], data: string): LinhaPlanilha[] {
-  return entradas
-    .filter((item) => item.data === data)
-    .map((entrada) => ({
+  const doDia = entradas.filter((item) => item.data === data);
+  const comCarga: EntradaLancamento[] = [];
+  const vazias: EntradaLancamento[] = [];
+  for (const entrada of doDia) {
+    (linhaComCarga(entrada) ? comCarga : vazias).push(entrada);
+  }
+  return [...comCarga, ...vazias].map((entrada) => ({
       id: entrada.id,
       produtor: entrada.produtor,
       qtd: entrada.qtd || null,
