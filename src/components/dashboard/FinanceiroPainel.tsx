@@ -542,31 +542,6 @@ function Campo({ label, value, onChange }: { label: string; value: string; onCha
 
 type Envio = PainelFiscal["envios"][number];
 
-const NOTAS_EXEMPLO: Envio[] = [
-  { cliente: "Alfa", data: "2026-11-30", valor: 1240, recebido: false },
-  { cliente: "Alfa", data: "2026-12-01", valor: 860, recebido: false },
-  {
-    cliente: "Beta",
-    data: "2026-11-28",
-    valor: 540,
-    recebido: true,
-    itens: [
-      { mercadoria: "tomate", quantidade: 4, valor: 320 },
-      { mercadoria: "milho", quantidade: 2, valor: 220 },
-    ],
-  },
-  {
-    cliente: "Beta",
-    data: "2026-11-29",
-    valor: 980,
-    recebido: true,
-    itens: [
-      { mercadoria: "repolho", quantidade: 5, valor: 700 },
-      { mercadoria: "chuchu", quantidade: 4, valor: 280 },
-    ],
-  },
-];
-
 function produtosDaNota(
   nota: Envio,
   folhas: ReturnType<typeof montarClientesSaida>,
@@ -602,8 +577,7 @@ export function ListaFinanceiro({ dia }: { dia: string }) {
   const { usandoBanco, entradas } = usePlanilha();
   const { showError } = useToast();
   const [envios, setEnvios] = useState<Envio[]>([]);
-  const [exemplos, setExemplos] = useState<Envio[]>(NOTAS_EXEMPLO);
-  const [aberto, setAberto] = useState("Alfa");
+  const [aberto, setAberto] = useState("");
   const [pagos, setPagos] = useState(false);
   const [marcados, setMarcados] = useState<string[]>([]);
   const [marcando, setMarcando] = useState("");
@@ -636,28 +610,14 @@ export function ListaFinanceiro({ dia }: { dia: string }) {
     };
   }, [dia, usandoBanco]);
 
-  const grupos = agruparEnvios([...envios, ...exemplos].filter((item) => item.recebido === pagos));
+  const grupos = agruparEnvios(envios.filter((item) => item.recebido === pagos));
 
   async function receber(cliente: string, datas: string[]) {
     setMarcando(cliente);
-    const exemplosDoCliente = new Set(
-      exemplos.filter((item) => item.cliente.toLocaleLowerCase("pt-BR") === cliente.toLocaleLowerCase("pt-BR")).map((item) => item.data),
-    );
-    const datasExemplo = datas.filter((data) => exemplosDoCliente.has(data));
-    const datasReais = datas.filter((data) => !exemplosDoCliente.has(data));
-    if (datasExemplo.length > 0) {
-      setExemplos((atual) => atual.map((item) => (
-        item.cliente.toLocaleLowerCase("pt-BR") === cliente.toLocaleLowerCase("pt-BR") && datasExemplo.includes(item.data)
-          ? { ...item, recebido: true }
-          : item
-      )));
-    }
     setMarcados((atual) => atual.filter((item) => !datas.some((data) => item === `${cliente}|${data}`)));
     try {
-      if (datasReais.length > 0) {
-        await definirRecebimento({ cliente, datas: datasReais, recebido: true });
-        await carregar();
-      }
+      await definirRecebimento({ cliente, datas, recebido: true });
+      await carregar();
     } catch (erro) {
       showError(textoErro(erro));
     } finally {
