@@ -2,7 +2,7 @@ services:
   - type: web
     name: galpao-api
     runtime: node
-    buildCommand: npm install
+    buildCommand: npm install --ignore-scripts && npm rebuild libxmljs2
     startCommand: npm start
     envVars:
       - key: NODE_ENV
