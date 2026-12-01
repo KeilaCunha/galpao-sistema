@@ -11,8 +11,7 @@ export type ChavePermissao =
   | "analise"
   | "caixas"
   | "relatorios"
-  | "cadastros"
-  | "financeiro";
+  | "cadastros";
 
 export type CampoTrava = "qtd" | "produtor" | "mercadoria" | "preco" | "destinos";
 
@@ -28,7 +27,6 @@ export interface Permissoes {
   caixas: boolean;
   relatorios: boolean;
   cadastros: boolean;
-  financeiro: boolean;
 }
 
 export interface Travas {
@@ -68,7 +66,6 @@ export const PERMISSOES_OPERADOR: Permissoes = {
   caixas: false,
   relatorios: false,
   cadastros: false,
-  financeiro: false,
 };
 
 export const PERMISSOES_TODAS: Permissoes = {
@@ -81,7 +78,6 @@ export const PERMISSOES_TODAS: Permissoes = {
   caixas: true,
   relatorios: true,
   cadastros: true,
-  financeiro: true,
 };
 
 export const TRAVAS_PADRAO: Travas = {
@@ -118,7 +114,6 @@ export const ROTULOS_PERMISSAO: { chave: ChavePermissao; titulo: string; detalhe
   { chave: "porCliente", titulo: "Por cliente", detalhe: "Ver o que cada cliente levou no dia." },
   { chave: "caixas", titulo: "Caixas", detalhe: "Anotar as caixas que o fornecedor pegou." },
   { chave: "relatorios", titulo: "Relatórios", detalhe: "Gerar PDF e baixar backup." },
-  { chave: "financeiro", titulo: "Emissão e financeiro", detalhe: "Emitir NF-e e marcar o recebimento das notas enviadas." },
   { chave: "cadastros", titulo: "Cadastros", detalhe: "Incluir fornecedor, produto e cliente." },
 ];
 

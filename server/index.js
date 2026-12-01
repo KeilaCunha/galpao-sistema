@@ -27,7 +27,6 @@ import {
   verificarPin,
 } from "./auth.js";
 import { bancoPronto, comTransacao, garantirSchema, query, tocarVersao } from "./db.js";
-import { rotasFiscais } from "./fiscal/rotas.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -788,8 +787,6 @@ rotasCadastro("clientes", "clientes", mapCliente, (id, body) => ({
     body.criadoEm ?? null,
   ],
 }));
-
-rotasFiscais(app, { autenticado, exigirPermissao });
 
 const dist = path.join(__dirname, "..", "dist");
 app.use(express.static(dist));

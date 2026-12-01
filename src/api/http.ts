@@ -115,10 +115,10 @@ export const api = {
   delete: <T>(caminho: string) => pedir<T>(caminho, { method: "DELETE" }),
 };
 
-export async function baixarArquivo(caminho: string, nome: string): Promise<void> {
+export async function baixarBackup(nome: string): Promise<void> {
   const headers: Record<string, string> = {};
   if (tokenMemoria) headers.Authorization = `Bearer ${tokenMemoria}`;
-  const resposta = await fetch(`${base}/api${caminho}`, { headers });
+  const resposta = await fetch(`${base}/api/backup`, { headers });
   if (!resposta.ok) {
     const texto = await resposta.text();
     throw new ErroApi(resposta.status, mensagemErro(texto, resposta.status));
@@ -129,8 +129,4 @@ export async function baixarArquivo(caminho: string, nome: string): Promise<void
   link.download = nome;
   link.click();
   URL.revokeObjectURL(link.href);
-}
-
-export async function baixarBackup(nome: string): Promise<void> {
-  await baixarArquivo("/backup", nome);
 }
