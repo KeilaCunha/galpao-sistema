@@ -40,6 +40,7 @@ export interface RelatorioOperacao {
 }
 
 export interface LinhaFornecedor {
+  id: string;
   data: string;
   mercadoria: string;
   veio: number;
@@ -214,6 +215,7 @@ export function montarRelatorioFornecedor(
     const preco = entrada.preco;
     const precoFraco = entrada.precoFraco ?? null;
     const linha: LinhaFornecedor = {
+      id: entrada.id,
       data: entrada.data,
       mercadoria: entrada.mercadoria,
       veio: entrada.qtd,

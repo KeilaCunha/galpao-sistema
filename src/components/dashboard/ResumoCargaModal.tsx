@@ -16,7 +16,8 @@ export function ResumoCargaModal({ open, data, linha, onClose }: ResumoCargaModa
   if (!linha) return null;
   const grupos = agruparPorData(linha.destinos, data);
   const qtd = linha.qtd ?? 0;
-  const titulo = [linha.produtor.trim(), linha.mercadoria.trim()].filter(Boolean).join(" · ") || "Carga";
+  const titulo =
+    [linha.produtor.trim(), formatDateLong(data), linha.mercadoria.trim()].filter(Boolean).join(" · ") || "Carga";
   const caixa = tipoCaixaDaEntrada(linha);
 
   return (
@@ -25,7 +26,7 @@ export function ResumoCargaModal({ open, data, linha, onClose }: ResumoCargaModa
       onClose={onClose}
       size="sm"
       title={titulo}
-      description={`Chegou em ${formatDateLong(data)} · ${qtd} ${qtd === 1 ? "caixa" : "caixas"} · ${caixa}`}
+      description={`${qtd} ${qtd === 1 ? "caixa" : "caixas"} · ${caixa}`}
     >
       {grupos.length === 0 ? (
         <p className="text-sm text-neutral-500">Essa carga ainda não tem destino anotado.</p>

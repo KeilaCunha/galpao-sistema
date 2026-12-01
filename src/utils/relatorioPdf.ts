@@ -70,6 +70,7 @@ function estilos(): string {
       .chip.perda { background: #fef2f2; color: #dc2626; }
       .chip.sobra { background: #fffbeb; color: #b45309; }
       tfoot td { font-weight: 700; border-top: 2px solid #171717; }
+      tr.separa-data td { border-top: 3px solid #171717; border-bottom: none; padding: 0; height: 0; line-height: 0; font-size: 0; }
       tfoot .rotulo { display: block; margin-top: 2px; font-size: 9px; font-weight: 700; color: #737373; text-transform: uppercase; letter-spacing: 0.06em; }
       .cards { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
       .card { flex: 1; min-width: 110px; border: 1px solid #e5e5e5; border-radius: 8px; padding: 8px 10px; }
@@ -232,9 +233,10 @@ export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
     .map((grupo) => {
       const linhas = grupo.linhas
         .map(
-          (linha) => `
+          (linha, i) => `
+          ${i > 0 && grupo.linhas[i - 1].data !== linha.data ? `<tr class="separa-data"><td colspan="5"></td></tr>` : ""}
           <tr>
-            <td class="mercadoria">${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
+            <td class="mercadoria">${esc(formatDate(linha.data))} · ${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
             <td class="veio">${linha.veio}</td>
             <td class="feito">${htmlFeitoFolha(linha)}</td>
             <td class="preco">${esc(formatParPreco(linha.preco, linha.precoFraco))}</td>

@@ -1,9 +1,14 @@
 import { FileDown, HardDriveDownload } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { baixarBackup } from "../../api/http";
+import { AutorizarModal } from "../auth/AutorizarModal";
+import { CampoTravado } from "../auth/CampoTravado";
+import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { usePlanilha } from "../../context/PlanilhaContext";
 import { useToast } from "../../context/ToastContext";
+import type { CampoTrava } from "../../utils/permissoes";
+import { campoTravado } from "../../utils/permissoes";
 import {
   calcularSobra,
   partesFeitoFolha,
@@ -12,7 +17,7 @@ import {
   statusQtdFeita,
   type ParteFeitoFolha,
 } from "../../utils/destino";
-import { formatDate, formatParPreco, toISODate } from "../../utils/format";
+import { formatDate, formatPreco, parsePreco, toISODate } from "../../utils/format";
 import { montarRelatorioFornecedor, montarRelatorioOperacao, montarRelatorioSobra, type LinhaFornecedor } from "../../utils/relatorio";
 import { imprimirRelatorioFornecedor, imprimirRelatorioOperacao, imprimirRelatorioSobra } from "../../utils/relatorioPdf";
 import { Autocomplete } from "../ui/Autocomplete";
@@ -284,6 +289,21 @@ function PreviewFornecedor({
   relatorio: ReturnType<typeof montarRelatorioFornecedor>;
   nome: string;
 }) {
+  const { updateEntrada, entradaGravada } = usePlanilha();
+  const { usuario, travas, modoLivre, estaLiberado } = useAuth();
+  const [pedido, setPedido] = useState<{ id: string; campos: CampoTrava[] } | null>(null);
+
+  function precoTravado(id: string) {
+    return campoTravado({
+      usuario,
+      travas,
+      gravada: entradaGravada(id),
+      campo: "preco",
+      liberado: estaLiberado(id, "preco"),
+      modoLivre,
+    });
+  }
+
   if (relatorio.grupos.length === 0) {
     return (
       <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-10 text-center text-sm text-neutral-400">
@@ -331,18 +351,42 @@ function PreviewFornecedor({
                 </tr>
               </thead>
               <tbody>
-                {grupo.linhas.map((linha, i) => (
-                  <tr key={`${linha.data}-${linha.mercadoria}-${i}`} className="border-t border-neutral-100">
+                {grupo.linhas.map((linha, i) => {
+                  const mudaData = i > 0 && grupo.linhas[i - 1].data !== linha.data;
+                  return (
+                  <Fragment key={linha.id}>
+                  {mudaData && (
+                    <tr aria-hidden>
+                      <td colSpan={5} className="h-0 border-t-[3px] border-neutral-900 p-0" />
+                    </tr>
+                  )}
+                  <tr className="border-t border-neutral-100">
                     <td className="w-px whitespace-nowrap px-4 py-2.5 pr-2 text-neutral-600">
-                      <p>{linha.mercadoria}</p>
+                      <p>
+                        <span className="font-bold text-neutral-900">{formatDate(linha.data)}</span>
+                        {" · "}
+                        {linha.mercadoria}
+                      </p>
                       {linha.observacao ? <p className="mt-0.5 text-xs italic text-neutral-500">{linha.observacao}</p> : null}
                     </td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">{linha.veio}</td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left">
                       <FeitoFolha linha={linha} />
                     </td>
-                    <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">
-                      {formatParPreco(linha.preco, linha.precoFraco)}
+                    <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left">
+                      <CampoTravado
+                        travado={precoTravado(linha.id)}
+                        onLiberar={() => setPedido({ id: linha.id, campos: ["preco"] })}
+                      >
+                        <div className="flex flex-nowrap items-center gap-1">
+                          <CampoPreco value={linha.preco} onChange={(preco) => updateEntrada(linha.id, { preco })} />
+                          <CampoPreco
+                            value={linha.precoFraco}
+                            onChange={(precoFraco) => updateEntrada(linha.id, { precoFraco })}
+                            fraco
+                          />
+                        </div>
+                      </CampoTravado>
                     </td>
                     <td className="border-l border-neutral-300 px-3 py-2.5">
                       {linha.destinos.length > 0 ? (
@@ -354,7 +398,9 @@ function PreviewFornecedor({
                       )}
                     </td>
                   </tr>
-                ))}
+                  </Fragment>
+                  );
+                })}
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-neutral-800">
@@ -371,7 +417,64 @@ function PreviewFornecedor({
           </section>
         );
       })}
+      <AutorizarModal
+        open={!!pedido}
+        entradaId={pedido?.id ?? ""}
+        campos={pedido?.campos ?? ["preco"]}
+        onClose={() => setPedido(null)}
+        onLiberou={() => setPedido(null)}
+      />
     </div>
+  );
+}
+
+function CampoPreco({
+  value,
+  onChange,
+  fraco,
+}: {
+  value: number | null | undefined;
+  onChange: (valor: number | null) => void;
+  fraco?: boolean;
+}) {
+  const [texto, setTexto] = useState(() => formatPreco(value));
+  const [focado, setFocado] = useState(false);
+
+  useEffect(() => {
+    if (!focado) setTexto(formatPreco(value));
+  }, [value, focado]);
+
+  return (
+    <label
+      className={`inline-flex h-8 shrink-0 flex-nowrap items-center gap-0.5 rounded-md px-1 focus-within:bg-brand-50/70 focus-within:ring-2 focus-within:ring-brand-300 ${
+        fraco ? "text-warning-700" : "text-neutral-700"
+      }`}
+    >
+      <span className={`shrink-0 text-[11px] font-semibold ${fraco ? "text-warning-600" : "text-neutral-500"}`}>R$</span>
+      <input
+        inputMode="decimal"
+        aria-label={fraco ? "Preço fraco" : "Preço"}
+        className="h-full w-[3.25rem] shrink-0 bg-transparent px-0.5 text-sm tabular-nums outline-none placeholder:text-neutral-300"
+        value={texto}
+        onChange={(e) => {
+          const valor = e.target.value;
+          setTexto(valor);
+          if (valor.trim() === "") {
+            onChange(null);
+            return;
+          }
+          const parsed = parsePreco(valor);
+          if (parsed != null) onChange(parsed);
+        }}
+        onFocus={() => setFocado(true)}
+        onBlur={() => {
+          setFocado(false);
+          setTexto(formatPreco(value));
+        }}
+        placeholder="0,00"
+      />
+      {fraco ? <span className="shrink-0 text-[10px] font-extrabold uppercase leading-none text-warning-600">fr</span> : null}
+    </label>
   );
 }
 
