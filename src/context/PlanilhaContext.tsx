@@ -375,7 +375,14 @@ function mesclarEntradas(
 
   for (const entrada of local) {
     if (pendentes.has(entrada.id)) {
-      resultado.push(entrada);
+      const remota = remotoPorId.get(entrada.id);
+      const salvandoFeita =
+        idsPendentes().has(entrada.id) && (entrada.feitaBoa != null || entrada.feitaFraca != null);
+      resultado.push(
+        remota && !salvandoFeita
+          ? { ...entrada, ...feitaDaEntrada(entrada, remota, feitaGuardadas) }
+          : entrada,
+      );
       vistos.add(entrada.id);
       continue;
     }
