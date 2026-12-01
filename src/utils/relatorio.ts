@@ -1,7 +1,7 @@
 import type { DestinoEntrada, EntradaLancamento } from "../types";
-import { dataDoDestino, destinoDaFolha, destinosDa, entradaValida, sobrasPorDia } from "./alocacao";
+import { dataDoDestino, destinosDa, entradaValida, sobrasPorDia } from "./alocacao";
 import { destinoEhSobra, qtdDestino, tipoEhFraco, tipoEhPerda } from "./classificacao";
-import { destinoTemQuantidade, resumoQtdFeita, statusQtdFeita } from "./destino";
+import { destinoTemQuantidade } from "./destino";
 import { datasNoIntervalo } from "./periodo";
 
 export interface DiaOperacao {
@@ -94,23 +94,8 @@ function noPeriodo(data: string, de: string, ate: string): boolean {
 }
 
 function destinosDaFolhaCarga(entrada: EntradaLancamento): DestinoEntrada[] {
-  const todos = destinosDa(entrada);
-  const status = statusQtdFeita(
-    entrada.qtd,
-    resumoQtdFeita({
-      destinos: todos,
-      qtd: entrada.qtd,
-      feitaBoa: entrada.feitaBoa,
-      feitaFraca: entrada.feitaFraca,
-      rendimentoExtra: entrada.rendimentoExtra,
-    }),
-  );
-  const completo = status === "completo" || status === "excedente";
-
-  return todos.filter((destino) => {
-    const daFolha = destinoDaFolha(destino, entrada);
-    if (!daFolha && !completo) return false;
-    if (!daFolha && destinoEhSobra(destino)) return false;
+  return destinosDa(entrada).filter((destino) => {
+    if (destinoEhSobra(destino)) return false;
     if ((destino.perda ?? 0) > 0) return true;
     return destinoTemQuantidade(destino);
   });
