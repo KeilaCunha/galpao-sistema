@@ -11,6 +11,7 @@ export const PERMISSOES_OPERADOR = {
   caixas: false,
   relatorios: false,
   cadastros: false,
+  financeiro: false,
 };
 
 export const PERMISSOES_TODAS = {
@@ -23,6 +24,7 @@ export const PERMISSOES_TODAS = {
   caixas: true,
   relatorios: true,
   cadastros: true,
+  financeiro: true,
 };
 
 export const TRAVAS_PADRAO = {
@@ -119,6 +121,7 @@ export function mesclarPermissoes(papel, permissoes) {
     caixas: Boolean(flags.caixas),
     relatorios: Boolean(flags.relatorios),
     cadastros: Boolean(flags.cadastros),
+    financeiro: Boolean(flags.financeiro),
     colunas: mesclarColunas(papel, colunas),
   };
 }
