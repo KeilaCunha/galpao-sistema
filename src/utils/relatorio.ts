@@ -1,6 +1,7 @@
-import type { EntradaLancamento } from "../types";
+import type { DestinoEntrada, EntradaLancamento } from "../types";
 import { dataDoDestino, destinosDa, entradaValida, sobrasPorDia } from "./alocacao";
 import { destinoEhSobra, qtdDestino, tipoEhFraco, tipoEhPerda } from "./classificacao";
+import { destinoTemQuantidade } from "./destino";
 import { datasNoIntervalo } from "./periodo";
 
 export interface DiaOperacao {
@@ -48,7 +49,12 @@ export interface LinhaFornecedor {
   preco: number | null;
   precoFraco: number | null;
   valor: number;
+  destinos: DestinoEntrada[];
+  destinosFeito: DestinoEntrada[];
   observacao?: string;
+  rendimentoExtra?: number;
+  feitaBoa?: number | null;
+  feitaFraca?: number | null;
 }
 
 export function valorPagarFornecedor(
@@ -85,6 +91,14 @@ function diaIso(valor: string): string {
 function noPeriodo(data: string, de: string, ate: string): boolean {
   const dia = diaIso(data);
   return dia >= diaIso(de) && dia <= diaIso(ate);
+}
+
+function destinosDaFolhaCarga(entrada: EntradaLancamento): DestinoEntrada[] {
+  return destinosDa(entrada).filter((destino) => {
+    if (destinoEhSobra(destino)) return false;
+    if ((destino.perda ?? 0) > 0) return true;
+    return destinoTemQuantidade(destino);
+  });
 }
 
 function resultadoCarga(entrada: EntradaLancamento) {
@@ -209,7 +223,12 @@ export function montarRelatorioFornecedor(
       preco,
       precoFraco,
       valor: valorPagarFornecedor(resultado.boa, resultado.fraca, preco, precoFraco),
+      destinos: destinosDaFolhaCarga(entrada),
+      destinosFeito: destinosDa(entrada),
       observacao: entrada.observacao?.trim() || undefined,
+      rendimentoExtra: entrada.rendimentoExtra,
+      feitaBoa: entrada.feitaBoa,
+      feitaFraca: entrada.feitaFraca,
     };
     const grupo = grupos.get(produtor) ?? {
       produtor,

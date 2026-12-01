@@ -1,5 +1,5 @@
 import type { EntradaLancamento, PedidoCliente } from "../types";
-import { destinosDoDia } from "./alocacao";
+import { destinosDoDia, entradaValida, restanteEntradaDireto } from "./alocacao";
 import {
   abrevTipo,
   nomeTipoCliente,
@@ -186,4 +186,82 @@ export function pedidoExistente(
       mesmaChave(pedido.mercadoria, mercadoria) &&
       mesmaChave(pedido.tipo || "BOM", tipo || "BOM"),
   );
+}
+
+export type LinhaComparacaoMercadoria = {
+  mercadoria: string;
+  estoque: number;
+  veio: number;
+  pedido: number;
+  saldo: number;
+  status: "falta" | "bate" | "sobra" | "sem-pedido" | "nao-chegou" | "do-estoque";
+};
+
+/** Soma estoque da manhã, o que chegou na folha e o pedido dos clientes, por mercadoria. */
+export function montarComparacaoMercadoria(
+  entradas: EntradaLancamento[],
+  pedidos: PedidoCliente[],
+  data: string,
+): LinhaComparacaoMercadoria[] {
+  type Acc = {
+    nome: string;
+    estoque: number;
+    veio: number;
+    pedido: number;
+  };
+  const mapa = new Map<string, Acc>();
+
+  const de = (nome: string) => {
+    const chave = semAcento(nome) || nome;
+    let atual = mapa.get(chave);
+    if (!atual) {
+      atual = { nome: nome.trim() || nome, estoque: 0, veio: 0, pedido: 0 };
+      mapa.set(chave, atual);
+    }
+    return atual;
+  };
+
+  for (const entrada of entradas) {
+    if (!entradaValida(entrada) || entrada.data >= data) continue;
+    const mercadoria = entrada.mercadoria.trim();
+    const restante = restanteEntradaDireto(entrada, data);
+    if (!mercadoria || restante <= 0) continue;
+    de(mercadoria).estoque += restante;
+  }
+
+  for (const entrada of entradas) {
+    if (entrada.data !== data) continue;
+    const mercadoria = entrada.mercadoria.trim();
+    const qtd = entrada.qtd ?? 0;
+    if (!mercadoria || qtd <= 0) continue;
+    de(mercadoria).veio += qtd;
+  }
+
+  for (const pedido of pedidos) {
+    if (pedido.data !== data || !pedidoPersistivel(pedido)) continue;
+    de(pedido.mercadoria).pedido += pedido.qtd;
+  }
+
+  return [...mapa.values()]
+    .filter((item) => item.veio > 0 || item.pedido > 0)
+    .map((item) => {
+      const disponivel = item.estoque + item.veio;
+      const saldo = disponivel - item.pedido;
+      let status: LinhaComparacaoMercadoria["status"];
+      if (item.pedido <= 0) status = "sem-pedido";
+      else if (item.veio <= 0 && item.estoque <= 0) status = "nao-chegou";
+      else if (item.veio <= 0 && saldo >= 0) status = "do-estoque";
+      else if (saldo < 0) status = "falta";
+      else if (saldo > 0) status = "sobra";
+      else status = "bate";
+      return {
+        mercadoria: item.nome,
+        estoque: item.estoque,
+        veio: item.veio,
+        pedido: item.pedido,
+        saldo,
+        status,
+      };
+    })
+    .sort((a, b) => a.mercadoria.localeCompare(b.mercadoria, "pt-BR"));
 }

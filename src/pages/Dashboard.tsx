@@ -7,10 +7,10 @@ import { DestinoChips } from "../components/dashboard/DestinoChips";
 import { DestinosModal } from "../components/dashboard/DestinosModal";
 import { PedidoModal } from "../components/dashboard/PedidoModal";
 import { PlanilhaDiaria } from "../components/dashboard/PlanilhaDiaria";
-import { AnalisePainel } from "../components/dashboard/AnalisePainel";
 import { CaixasPainel } from "../components/dashboard/CaixasPainel";
 import { RelatoriosPainel } from "../components/dashboard/RelatoriosPainel";
 import { FinanceiroPainel, ListaFinanceiro } from "../components/dashboard/FinanceiroPainel";
+import { CarregamentoPainel } from "../components/dashboard/CarregamentoPainel";
 import { Button } from "../components/ui/Button";
 import { DatePicker } from "../components/ui/DatePicker";
 import { useAuth } from "../context/AuthContext";
@@ -27,10 +27,10 @@ import {
 } from "../utils/alocacao";
 import { destinoPersistivel, diaTudoFeito } from "../utils/destino";
 import { addDays, formatDateLong, weekdayLabel } from "../utils/format";
-import { previsaoPersistivel } from "../utils/analise";
 import { montarPorCliente, type ChipCliente, type LinhaPorCliente } from "../utils/pedido";
 
 type Aba = "folha" | "clientes" | "sobras" | "analise" | "caixas" | "relatorios" | "emissao" | "financeiro";
+type Aba = "folha" | "clientes" | "carregamento" | "sobras" | "caixas" | "relatorios";
 
 const SHELL = "mx-auto w-full max-w-[2400px] px-3 sm:px-5 lg:px-8";
 
@@ -152,7 +152,6 @@ export default function Dashboard() {
     dataInicial,
     entradas,
     pedidos,
-    previsoes,
     addPedido,
     definirPedido,
     removePedido,
@@ -240,10 +239,6 @@ export default function Dashboard() {
   }, [estoqueExibicao, filtroSobraFornecedor, filtroSobraMercadoria]);
 
   const saidasPorCliente = useMemo(() => montarPorCliente(entradas, pedidos, data), [entradas, pedidos, data]);
-  const analiseDoDia = useMemo(
-    () => previsoes.filter((item) => item.data === data && previsaoPersistivel(item)).length,
-    [previsoes, data],
-  );
 
   const totalBarra = stats.estoque + stats.recebido;
   const pct = (n: number) => (totalBarra > 0 ? `${(n / totalBarra) * 100}%` : "0%");
@@ -252,11 +247,16 @@ export default function Dashboard() {
     { id: "folha" as Aba, label: "Folha do dia", visivel: pode("folha") },
     { id: "clientes" as Aba, label: "Por cliente", count: saidasPorCliente.length, visivel: pode("porCliente") },
     { id: "sobras" as Aba, label: "Sobras em estoque", count: totalSobras, alert: true, visivel: pode("sobras") },
-    { id: "analise" as Aba, label: "Análise", count: analiseDoDia, visivel: pode("analise") },
     { id: "caixas" as Aba, label: "Caixas", visivel: pode("caixas") },
     { id: "relatorios" as Aba, label: "Relatórios", visivel: pode("relatorios") },
     { id: "emissao" as Aba, label: "Emissão de nota", visivel: pode("financeiro") },
     { id: "financeiro" as Aba, label: "Financeiro", visivel: pode("financeiro") },
+    {
+      id: "carregamento" as Aba,
+      label: "Carregamento (tablet)",
+      count: saidasPorCliente.filter((grupo) => grupo.totalFeito > 0).length,
+      visivel: pode("destinos"),
+    },
   ].filter((tab) => tab.visivel);
 
   useEffect(() => {
@@ -402,6 +402,7 @@ export default function Dashboard() {
           </div>
         )}
         {aba !== "relatorios" && aba !== "caixas" && aba !== "analise" && aba !== "financeiro" && aba !== "emissao" && (
+        {aba !== "relatorios" && aba !== "caixas" && aba !== "carregamento" && (
         <div className="mb-5 rounded-2xl border border-neutral-200 bg-white px-5 py-4">
           <p className="mb-3 text-[11px] font-bold uppercase tracking-widest text-neutral-400">
             Resumo do dia · o estoque bate?
@@ -434,12 +435,23 @@ export default function Dashboard() {
 
         {aba === "clientes" && (
           <div>
+            <div className="mb-4 flex justify-end">
+              <Button
+                icon={<Plus size={16} />}
+                onClick={() => {
+                  setPedidoCliente("");
+                  setPedidoAberto(true);
+                }}
+              >
+                Novo pedido
+              </Button>
+            </div>
             {saidasPorCliente.length === 0 ? (
               <div className="flex flex-col items-center gap-3 py-16 text-center">
                 <Users size={36} className="text-neutral-300" />
                 <p className="text-sm font-medium text-neutral-500">Nenhum cliente neste dia.</p>
                 <p className="text-xs text-neutral-400">
-                  Informe o destino na folha do dia. Depois, em cada cliente, adicione o pedido dele.
+                  Lance o destino na folha ou anote o pedido de quem ainda vai sair por último.
                 </p>
               </div>
             ) : (
@@ -678,7 +690,7 @@ export default function Dashboard() {
           </div>
         )}
 
-        {aba === "analise" && <AnalisePainel dia={data} />}
+        {aba === "carregamento" && <CarregamentoPainel data={data} />}
 
         {aba === "caixas" && <CaixasPainel dia={data} />}
         {aba === "relatorios" && <RelatoriosPainel dia={data} />}

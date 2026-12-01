@@ -12,6 +12,16 @@ export function formatPreco(value: number | null | undefined): string {
   return value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** Preço da folha: bom, e fraco com FR quando existir. Vazio se não tiver nenhum. */
+export function formatParPreco(preco: number | null | undefined, precoFraco: number | null | undefined): string {
+  const bom = formatPreco(preco);
+  const fr = formatPreco(precoFraco);
+  if (bom && fr) return `${bom} · ${fr} FR`;
+  if (bom) return bom;
+  if (fr) return `${fr} FR`;
+  return "";
+}
+
 /** Lê 45, 45,5 ou 1.234,56 e devolve número */
 export function parsePreco(valor: string): number | null {
   const limpo = valor.trim().replace(/\s/g, "");

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Pencil, Plus, Scale, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AutorizarModal } from "../auth/AutorizarModal";
 import { CampoTravado } from "../auth/CampoTravado";
@@ -24,6 +24,7 @@ import { formatPreco, parsePreco } from "../../utils/format";
 import { Autocomplete } from "../ui/Autocomplete";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { ComparacaoMercadoriaModal } from "./ComparacaoMercadoriaModal";
 import { DestinoChips } from "./DestinoChips";
 import { DestinosModal } from "./DestinosModal";
 
@@ -39,7 +40,7 @@ interface PlanilhaDiariaProps {
 }
 
 export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
-  const { entradas, addEntrada, updateEntrada, removeEntrada, garantirLinhasDoDia, entradaGravada, tiposCaixa } = usePlanilha();
+  const { entradas, addEntrada, updateEntrada, removeEntrada, garantirLinhasDoDia, entradaGravada, tiposCaixa, pedidos } = usePlanilha();
   const { produtos, fornecedores } = useData();
   const { usuario, travas, modoLivre, estaLiberado, pode, verColuna } = useAuth();
   const vis = {
@@ -61,6 +62,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
   const [filtroProdutor, setFiltroProdutor] = useState("");
   const [filtroMercadoria, setFiltroMercadoria] = useState("");
   const [filtroCliente, setFiltroCliente] = useState("");
+  const [compararAberto, setCompararAberto] = useState(false);
   const podeEditarFeita = ehResponsavel(usuario) || modoLivre;
   const sentinelaRef = useRef<HTMLDivElement>(null);
 
@@ -72,6 +74,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
     setFiltroCliente("");
     setEditandoFeitaId(null);
     setEditandoTipoId(null);
+    setCompararAberto(false);
   }, [data]);
 
   const linhasVisiveis = useMemo(() => {
@@ -140,8 +143,13 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
   return (
     <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 px-4 py-3 sm:px-5">
-        <h3 className="text-xs font-bold uppercase tracking-widest text-neutral-600">Operações</h3>
-        <p className="text-xs text-neutral-400">Digite na linha. O destino aparece em chips sozinho.</p>
+        <div>
+          <h3 className="text-xs font-bold uppercase tracking-widest text-neutral-600">Operações</h3>
+          <p className="mt-0.5 text-xs text-neutral-400">Digite na linha. O destino aparece em chips sozinho.</p>
+        </div>
+        <Button size="sm" variant="outline" icon={<Scale size={14} />} onClick={() => setCompararAberto(true)}>
+          Comparar mercadorias
+        </Button>
       </div>
 
       <div className="overflow-x-auto">
@@ -465,6 +473,14 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
           Adicionar linha
         </Button>
       </div>
+
+      <ComparacaoMercadoriaModal
+        open={compararAberto}
+        data={data}
+        entradas={entradas}
+        pedidos={pedidos}
+        onClose={() => setCompararAberto(false)}
+      />
 
       <DestinosModal
         key={editandoId ?? "fechado"}
