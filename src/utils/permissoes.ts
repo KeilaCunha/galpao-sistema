@@ -119,7 +119,7 @@ export const ROTULOS_PERMISSAO: { chave: ChavePermissao; titulo: string; detalhe
   { chave: "analise", titulo: "Análise", detalhe: "Anotar a base que o fornecedor vai mandar no dia de trabalho." },
   { chave: "caixas", titulo: "Caixas", detalhe: "Anotar as caixas que o fornecedor pegou." },
   { chave: "relatorios", titulo: "Relatórios", detalhe: "Gerar PDF e baixar backup." },
-  { chave: "financeiro", titulo: "Financeiro", detalhe: "Lançar entrada de dinheiro e emitir NF-e de saída." },
+  { chave: "financeiro", titulo: "Emissão e financeiro", detalhe: "Emitir NF-e e marcar o recebimento das notas enviadas." },
   { chave: "cadastros", titulo: "Cadastros", detalhe: "Incluir fornecedor, produto e cliente." },
 ];
 

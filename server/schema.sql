@@ -258,6 +258,18 @@ CREATE TABLE IF NOT EXISTS fiscal_recebimentos (
   PRIMARY KEY (cliente_chave, data)
 );
 
+CREATE TABLE IF NOT EXISTS fiscal_envios (
+  cliente_chave TEXT NOT NULL,
+  cliente_nome TEXT NOT NULL,
+  data DATE NOT NULL,
+  valor NUMERIC NOT NULL,
+  recebido BOOLEAN NOT NULL DEFAULT FALSE,
+  recebido_em TIMESTAMPTZ,
+  itens TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (cliente_chave, data)
+);
+ALTER TABLE fiscal_envios ADD COLUMN IF NOT EXISTS itens TEXT NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS fiscal_valor_caixa (
   data DATE NOT NULL,
   mercadoria_chave TEXT NOT NULL,

@@ -325,6 +325,21 @@ export async function diasAutorizados(clienteNome) {
   return dias;
 }
 
+function lerItensEnvio(texto) {
+  if (!texto) return [];
+  try {
+    const lista = JSON.parse(texto);
+    if (!Array.isArray(lista)) return [];
+    return lista.map((item) => ({
+      mercadoria: String(item.mercadoria || ""),
+      quantidade: Number(item.quantidade) || 0,
+      valor: Number(item.valor) || 0,
+    })).filter((item) => item.mercadoria);
+  } catch {
+    return [];
+  }
+}
+
 function chaveCliente(nome) {
   return String(nome || "").trim().toLocaleLowerCase("pt-BR");
 }
@@ -465,7 +480,64 @@ export async function definirRecebimento(clienteNome, datas, recebido) {
     if (!diasNota.some((dia) => dias.includes(dia))) continue;
     await definirPago(nota.id, Boolean(recebido));
   }
+  await query(
+    `UPDATE fiscal_envios
+     SET recebido = $3, recebido_em = CASE WHEN $3 THEN COALESCE(recebido_em, NOW()) ELSE NULL END
+     WHERE cliente_chave = $1 AND data = ANY($2::date[])`,
+    [chave, dias, Boolean(recebido)],
+  );
   return listarRecebimentos();
+}
+
+export async function listarEnvios() {
+  const resultado = await query(
+    "SELECT cliente_nome, data::text AS data, valor, recebido, itens FROM fiscal_envios ORDER BY data DESC, cliente_nome",
+  );
+  return resultado.rows.map((row) => ({
+    cliente: row.cliente_nome,
+    data: String(row.data).slice(0, 10),
+    valor: Number(row.valor),
+    recebido: row.recebido === true,
+    itens: lerItensEnvio(row.itens),
+  }));
+}
+
+export async function enviarParaFinanceiro(clienteNome, datas) {
+  const cliente = String(clienteNome || "").trim();
+  const dias = [...new Set((datas || []).map((dia) => String(dia).slice(0, 10)).filter(Boolean))].sort();
+  if (!cliente || !dias.length) throw Object.assign(new Error("Informe o cliente e os dias."), { status: 422 });
+  const precos = await listarValoresCaixa();
+  for (const data of dias) {
+    const itens = await itensDosDias([data], cliente);
+    if (!itens.length) throw Object.assign(new Error(`Não há caixas de ${cliente} em ${data}.`), { status: 422 });
+    const linhas = [];
+    let total = 0;
+    for (const item of itens) {
+      const preco = precoDaMercadoria(precos, item.mercadoria, [data]);
+      if (preco == null) {
+        throw Object.assign(new Error(`Falta o valor da caixa de ${item.mercadoria}.`), { status: 422 });
+      }
+      const valor = Math.round(item.quantidade * preco * 100) / 100;
+      linhas.push({ mercadoria: item.mercadoria, quantidade: item.quantidade, valor });
+      total += valor;
+    }
+    total = Math.round(total * 100) / 100;
+    const ja = await query(
+      "SELECT recebido FROM fiscal_envios WHERE cliente_chave = $1 AND data = $2::date",
+      [chaveCliente(cliente), data],
+    );
+    if (ja.rows[0]?.recebido === true) {
+      throw Object.assign(new Error("Esse dia já foi recebido no financeiro."), { status: 422 });
+    }
+    await query(
+      `INSERT INTO fiscal_envios (cliente_chave, cliente_nome, data, valor, recebido, itens)
+       VALUES ($1, $2, $3::date, $4, FALSE, $5)
+       ON CONFLICT (cliente_chave, data)
+       DO UPDATE SET valor = EXCLUDED.valor, cliente_nome = EXCLUDED.cliente_nome, itens = EXCLUDED.itens`,
+      [chaveCliente(cliente), cliente, data, total, JSON.stringify(linhas)],
+    );
+  }
+  return listarEnvios();
 }
 
 export async function listarPagamentos() {

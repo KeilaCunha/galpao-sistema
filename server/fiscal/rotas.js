@@ -11,9 +11,11 @@ import {
   listarNotas,
   listarPagamentos,
   listarProdutosFiscais,
+  listarEnvios,
   listarRecebimentos,
   listarValoresCaixa,
   definirRecebimento,
+  enviarParaFinanceiro,
   salvarValorCaixa,
   salvarEmitente,
   salvarProdutoFiscal,
@@ -59,6 +61,7 @@ export function rotasFiscais(app, { autenticado, exigirPermissao }) {
       vendas: data ? await vendasDoDia(data) : [],
       notas: await listarNotas(null),
       recebimentos: await listarRecebimentos(),
+      envios: await listarEnvios(),
       precos: await listarValoresCaixa(),
       entradas: data ? await listarLancamentos(data) : [],
     });
@@ -78,6 +81,11 @@ export function rotasFiscais(app, { autenticado, exigirPermissao }) {
 
   app.put("/api/fiscal/precos", ...guard, fiscal(async (req, res) => {
     res.json(await salvarValorCaixa(req.body?.data, req.body?.mercadoria, req.body?.valor));
+  }));
+
+  app.post("/api/fiscal/financeiro", ...guard, fiscal(async (req, res) => {
+    const datas = Array.isArray(req.body?.datas) ? req.body.datas : [req.body?.data];
+    res.status(201).json(await enviarParaFinanceiro(req.body?.cliente, datas));
   }));
 
   app.put("/api/fiscal/recebimento", ...guard, fiscal(async (req, res) => {

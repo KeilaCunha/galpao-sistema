@@ -57,6 +57,10 @@ export function salvarPrecoCaixa(body: { data: string; mercadoria: string; valor
   return api.put<{ data: string; mercadoria: string; valor: number } | null>("/fiscal/precos", body);
 }
 
+export function enviarParaFinanceiro(body: { cliente: string; datas: string[] }) {
+  return api.post<{ cliente: string; data: string; valor: number; recebido: boolean }[]>("/fiscal/financeiro", body);
+}
+
 export function definirRecebimento(body: { cliente: string; datas: string[]; recebido: boolean }) {
   return api.put<{ cliente: string; data: string; recebido: boolean }[]>("/fiscal/recebimento", body);
 }

@@ -10,7 +10,7 @@ import { PlanilhaDiaria } from "../components/dashboard/PlanilhaDiaria";
 import { AnalisePainel } from "../components/dashboard/AnalisePainel";
 import { CaixasPainel } from "../components/dashboard/CaixasPainel";
 import { RelatoriosPainel } from "../components/dashboard/RelatoriosPainel";
-import { FinanceiroPainel } from "../components/dashboard/FinanceiroPainel";
+import { FinanceiroPainel, ListaFinanceiro } from "../components/dashboard/FinanceiroPainel";
 import { Button } from "../components/ui/Button";
 import { DatePicker } from "../components/ui/DatePicker";
 import { useAuth } from "../context/AuthContext";
@@ -30,7 +30,7 @@ import { addDays, formatDateLong, weekdayLabel } from "../utils/format";
 import { previsaoPersistivel } from "../utils/analise";
 import { montarPorCliente, type ChipCliente, type LinhaPorCliente } from "../utils/pedido";
 
-type Aba = "folha" | "clientes" | "sobras" | "analise" | "caixas" | "relatorios" | "financeiro";
+type Aba = "folha" | "clientes" | "sobras" | "analise" | "caixas" | "relatorios" | "emissao" | "financeiro";
 
 const SHELL = "mx-auto w-full max-w-[2400px] px-3 sm:px-5 lg:px-8";
 
@@ -255,6 +255,7 @@ export default function Dashboard() {
     { id: "analise" as Aba, label: "Análise", count: analiseDoDia, visivel: pode("analise") },
     { id: "caixas" as Aba, label: "Caixas", visivel: pode("caixas") },
     { id: "relatorios" as Aba, label: "Relatórios", visivel: pode("relatorios") },
+    { id: "emissao" as Aba, label: "Emissão de nota", visivel: pode("financeiro") },
     { id: "financeiro" as Aba, label: "Financeiro", visivel: pode("financeiro") },
   ].filter((tab) => tab.visivel);
 
@@ -400,7 +401,7 @@ export default function Dashboard() {
             </div>
           </div>
         )}
-        {aba !== "relatorios" && aba !== "caixas" && aba !== "analise" && aba !== "financeiro" && (
+        {aba !== "relatorios" && aba !== "caixas" && aba !== "analise" && aba !== "financeiro" && aba !== "emissao" && (
         <div className="mb-5 rounded-2xl border border-neutral-200 bg-white px-5 py-4">
           <p className="mb-3 text-[11px] font-bold uppercase tracking-widest text-neutral-400">
             Resumo do dia · o estoque bate?
@@ -681,7 +682,8 @@ export default function Dashboard() {
 
         {aba === "caixas" && <CaixasPainel dia={data} />}
         {aba === "relatorios" && <RelatoriosPainel dia={data} />}
-        {aba === "financeiro" && <FinanceiroPainel dia={data} />}
+        {aba === "emissao" && <FinanceiroPainel dia={data} />}
+        {aba === "financeiro" && <ListaFinanceiro dia={data} />}
       </div>
 
       <DestinosModal
