@@ -190,12 +190,15 @@ export function resumoQtdFeita(linha: {
   rendimentoExtra?: number;
 }): ResumoDestino {
   const base = resumoAlocado(linha.destinos, linha.qtd);
+  if (temAjusteFeita(linha)) {
+    const boa = linha.feitaBoa ?? base.boa;
+    const fraca = linha.feitaFraca ?? base.fraca;
+    return { boa, fraca, perda: base.perda, total: boa + fraca + base.perda };
+  }
   const reserva = Math.max(0, base.total - base.boa - base.fraca - base.perda);
   const extra = Math.max(0, (linha.rendimentoExtra ?? 0) - reserva);
-  const boaBruta = linha.feitaBoa ?? base.boa + (temAjusteFeita(linha) ? 0 : extra);
-  const boa = temAjusteFeita(linha) ? Math.max(base.boa, boaBruta - reserva) : boaBruta;
-  const fraca = linha.feitaFraca ?? base.fraca;
-  return { boa, fraca, perda: base.perda, total: boa + fraca + base.perda };
+  const boa = base.boa + extra;
+  return { boa, fraca: base.fraca, perda: base.perda, total: boa + base.fraca + base.perda };
 }
 
 /** Extra que rendeu além da qtd e além do que já está nos destinos. Não mexe na qtd recebida. */
@@ -228,7 +231,7 @@ export function partesFeitoFolha(linha: {
   feitaFraca?: number | null;
   rendimentoExtra?: number;
 }): ParteFeitoFolha[] {
-  if (ehTomate(linha.mercadoria)) {
+  if (ehTomate(linha.mercadoria) && !temAjusteFeita(linha)) {
     const reserva = linha.destinos
       .filter((destino) => destinoEhSobra(destino))
       .reduce((soma, destino) => soma + (qtdDestino(destino) ?? 0), 0);

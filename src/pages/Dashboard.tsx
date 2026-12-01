@@ -252,10 +252,10 @@ export default function Dashboard() {
       id: "carregamento" as Aba,
       label: "Carregamento (tablet)",
       count: saidasPorCliente.filter((grupo) => grupo.totalFeito > 0).length,
-      visivel: pode("destinos"),
+      visivel: false,
     },
-    { id: "emissao" as Aba, label: "Emissão de nota", visivel: pode("financeiro") },
-    { id: "financeiro" as Aba, label: "Financeiro", visivel: pode("financeiro") },
+    { id: "emissao" as Aba, label: "Emissão de nota", visivel: false },
+    { id: "financeiro" as Aba, label: "Financeiro", visivel: false },
   ].filter((tab) => tab.visivel);
 
   useEffect(() => {

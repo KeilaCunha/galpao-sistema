@@ -18,6 +18,7 @@ import {
   extraDeFeita,
   resumoQtdFeita,
   statusQtdFeita,
+  temAjusteFeita,
 } from "../../utils/destino";
 import { ehTipoCaixaPadrao, nomesTipoCaixa, tipoCaixaDaEntrada } from "../../utils/caixas";
 import { formatPreco, parsePreco } from "../../utils/format";
@@ -318,7 +319,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                     ) : (
                       <div className="leading-tight">
                         <p className="font-semibold text-neutral-800">
-                          {ehTomate(linha.mercadoria) ? (
+                          {ehTomate(linha.mercadoria) && !temAjusteFeita(linha) ? (
                             <QtdFeitaTomate
                               destinos={linha.destinos}
                               qtd={linha.qtd}
