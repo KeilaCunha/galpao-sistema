@@ -31,6 +31,18 @@ export function ComparacaoMercadoriaModal({
     if (!termo) return linhas;
     return linhas.filter((linha) => incluiBusca(linha.mercadoria, termo));
   }, [linhas, busca]);
+  const totais = useMemo(
+    () =>
+      filtradas.reduce(
+        (acc, linha) => ({
+          estoque: acc.estoque + linha.estoque,
+          veio: acc.veio + linha.veio,
+          pedido: acc.pedido + linha.pedido,
+        }),
+        { estoque: 0, veio: 0, pedido: 0 },
+      ),
+    [filtradas],
+  );
 
   return (
     <Modal
@@ -105,6 +117,30 @@ export function ComparacaoMercadoriaModal({
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-neutral-800">
+                    <td className="px-3 py-2.5 font-bold text-neutral-800">Total</td>
+                    <td className="px-3 py-2.5 text-right font-bold tabular-nums text-neutral-800">
+                      {totais.estoque}
+                      <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                        Estoque
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-bold tabular-nums text-neutral-800">
+                      {totais.veio}
+                      <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                        Veio
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-bold tabular-nums text-neutral-800">
+                      {totais.pedido}
+                      <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                        Pedido
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5" />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}

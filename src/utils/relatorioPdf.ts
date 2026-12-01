@@ -55,6 +55,7 @@ function estilos(): string {
       .chip.perda { background: #fef2f2; color: #dc2626; }
       .chip.sobra { background: #fffbeb; color: #b45309; }
       tfoot td { font-weight: 700; border-top: 2px solid #171717; }
+      tfoot .rotulo { display: block; margin-top: 2px; font-size: 9px; font-weight: 700; color: #737373; text-transform: uppercase; letter-spacing: 0.06em; }
       .cards { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
       .card { flex: 1; min-width: 110px; border: 1px solid #e5e5e5; border-radius: 8px; padding: 8px 10px; }
       .card strong { display: block; font-size: 18px; }
@@ -360,6 +361,14 @@ function rotuloSituacao(linha: LinhaComparacaoMercadoria): string {
 
 export function imprimirComparacaoMercadoria(linhas: LinhaComparacaoMercadoria[], data: string) {
   const titulo = "Comparar mercadorias";
+  const totais = linhas.reduce(
+    (acc, linha) => ({
+      estoque: acc.estoque + linha.estoque,
+      veio: acc.veio + linha.veio,
+      pedido: acc.pedido + linha.pedido,
+    }),
+    { estoque: 0, veio: 0, pedido: 0 },
+  );
   const corpo =
     linhas.length === 0
       ? `${cabecalho(titulo, data, data)}<p class="vazio">Ainda não tem carga nem pedido neste dia.</p>`
@@ -389,6 +398,15 @@ export function imprimirComparacaoMercadoria(linhas: LinhaComparacaoMercadoria[]
           )
           .join("")}
       </tbody>
+      <tfoot>
+        <tr>
+          <td>Total</td>
+          <td class="num">${totais.estoque}<span class="rotulo">Estoque</span></td>
+          <td class="num">${totais.veio}<span class="rotulo">Veio</span></td>
+          <td class="num">${totais.pedido}<span class="rotulo">Pedido</span></td>
+          <td></td>
+        </tr>
+      </tfoot>
     </table>`;
   abrirImpressao(titulo, corpo);
 }

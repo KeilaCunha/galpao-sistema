@@ -242,15 +242,6 @@ export function montarComparacaoMercadoria(
     de(pedido.mercadoria).pedido += pedido.qtd;
   }
 
-  const ordem = {
-    falta: 0,
-    "nao-chegou": 1,
-    "do-estoque": 2,
-    bate: 3,
-    sobra: 4,
-    "sem-pedido": 5,
-  } as const;
-
   return [...mapa.values()]
     .filter((item) => item.veio > 0 || item.pedido > 0)
     .map((item) => {
@@ -272,8 +263,5 @@ export function montarComparacaoMercadoria(
         status,
       };
     })
-    .sort(
-      (a, b) =>
-        ordem[a.status] - ordem[b.status] || a.mercadoria.localeCompare(b.mercadoria, "pt-BR"),
-    );
+    .sort((a, b) => a.mercadoria.localeCompare(b.mercadoria, "pt-BR"));
 }
