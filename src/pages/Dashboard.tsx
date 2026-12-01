@@ -430,12 +430,23 @@ export default function Dashboard() {
 
         {aba === "clientes" && (
           <div>
+            <div className="mb-4 flex justify-end">
+              <Button
+                icon={<Plus size={16} />}
+                onClick={() => {
+                  setPedidoCliente("");
+                  setPedidoAberto(true);
+                }}
+              >
+                Novo pedido
+              </Button>
+            </div>
             {saidasPorCliente.length === 0 ? (
               <div className="flex flex-col items-center gap-3 py-16 text-center">
                 <Users size={36} className="text-neutral-300" />
                 <p className="text-sm font-medium text-neutral-500">Nenhum cliente neste dia.</p>
                 <p className="text-xs text-neutral-400">
-                  Informe o destino na folha do dia. Depois, em cada cliente, adicione o pedido dele.
+                  Lance o destino na folha ou anote o pedido de quem ainda vai sair por último.
                 </p>
               </div>
             ) : (

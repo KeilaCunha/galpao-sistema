@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useData } from "../../context/DataContext";
 import type { PedidoCliente } from "../../types";
 import { opcoesClassificacao, tipoEhEstoque, tipoEhPerda } from "../../utils/classificacao";
+import { mesmaChave } from "../../utils/pedido";
 import { Autocomplete } from "../ui/Autocomplete";
 import { Button } from "../ui/Button";
 import { FieldWrapper, Input } from "../ui/FormField";
@@ -17,11 +18,16 @@ interface PedidoModalProps {
 }
 
 export function PedidoModal({ open, data, clienteInicial = "", onClose, onSalvar }: PedidoModalProps) {
-  const { produtos } = useData();
-  const [cliente, setCliente] = useState(clienteInicial);
+  const { produtos, clientes } = useData();
+  const clienteFixo = clienteInicial.trim();
+  const [cliente, setCliente] = useState(clienteFixo);
   const [mercadoria, setMercadoria] = useState("");
   const [tipo, setTipo] = useState("BOM");
   const [qtd, setQtd] = useState("");
+  const nomesClientes = useMemo(
+    () => [...new Set(clientes.map((item) => item.nome.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR")),
+    [clientes],
+  );
   const nomesProdutos = useMemo(
     () =>
       [...new Set(produtos.filter((item) => item.situacao === "ativo").map((item) => item.nome.trim()).filter(Boolean))].sort(
@@ -36,11 +42,11 @@ export function PedidoModal({ open, data, clienteInicial = "", onClose, onSalvar
 
   useEffect(() => {
     if (!open) return;
-    setCliente(clienteInicial);
+    setCliente(clienteFixo);
     setMercadoria("");
     setTipo("BOM");
     setQtd("");
-  }, [open, clienteInicial]);
+  }, [open, clienteFixo]);
 
   useEffect(() => {
     if (tipos.some((opcao) => opcao.value === tipo)) return;
@@ -48,7 +54,7 @@ export function PedidoModal({ open, data, clienteInicial = "", onClose, onSalvar
   }, [tipos, tipo]);
 
   function limpar() {
-    setCliente(clienteInicial);
+    setCliente(clienteFixo);
     setMercadoria("");
     setTipo("BOM");
     setQtd("");
@@ -61,11 +67,14 @@ export function PedidoModal({ open, data, clienteInicial = "", onClose, onSalvar
 
   function salvar() {
     const quantidade = Number(qtd.replace(",", "."));
-    if (!cliente.trim() || !mercadoria.trim() || !Number.isFinite(quantidade) || quantidade <= 0) return;
+    const clienteNome =
+      clienteFixo || nomesClientes.find((nome) => mesmaChave(nome, cliente)) || "";
+    const mercadoriaNome = nomesProdutos.find((nome) => mesmaChave(nome, mercadoria)) || "";
+    if (!clienteNome || !mercadoriaNome || !Number.isFinite(quantidade) || quantidade <= 0) return;
     onSalvar({
       data,
-      cliente: cliente.trim(),
-      mercadoria: mercadoria.trim(),
+      cliente: clienteNome,
+      mercadoria: mercadoriaNome,
       tipo: tipo || "BOM",
       qtd: quantidade,
     });
@@ -78,16 +87,29 @@ export function PedidoModal({ open, data, clienteInicial = "", onClose, onSalvar
     <Modal
       open={open}
       onClose={fechar}
-      title={clienteInicial ? `Pedido de ${clienteInicial}` : "Adicionar pedido"}
-      description="Anota o que este cliente pediu neste dia para conferir se o destino está batendo."
+      title={clienteFixo ? `Pedido de ${clienteFixo}` : "Novo pedido"}
+      description="Anota o pedido deste dia, mesmo se o destino na folha ainda não foi lançado."
       size="sm"
     >
       <div className="flex flex-col gap-3">
-        <FieldWrapper label="Cliente">
-          <div className="flex h-10 items-center rounded-lg border border-neutral-200 bg-neutral-50 px-3 text-sm font-semibold text-neutral-800">
-            {cliente}
-          </div>
-        </FieldWrapper>
+        {clienteFixo ? (
+          <FieldWrapper label="Cliente">
+            <div className="flex h-10 items-center rounded-lg border border-neutral-200 bg-neutral-50 px-3 text-sm font-semibold text-neutral-800">
+              {clienteFixo}
+            </div>
+          </FieldWrapper>
+        ) : (
+          <Autocomplete
+            label="Cliente"
+            tipoItem="cliente"
+            value={cliente}
+            onChange={setCliente}
+            sugestoes={nomesClientes}
+            placeholder="Digite o nome"
+            autoFocus
+            required
+          />
+        )}
         <Autocomplete
           label="Mercadoria"
           tipoItem="produto"

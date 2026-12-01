@@ -1,16 +1,16 @@
 import { FileDown, HardDriveDownload } from "lucide-react";
 import { useMemo, useState } from "react";
 import { baixarBackup } from "../../api/http";
-import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { usePlanilha } from "../../context/PlanilhaContext";
 import { useToast } from "../../context/ToastContext";
-import { formatCurrency, formatDate, toISODate } from "../../utils/format";
+import { formatDate, formatParPreco, toISODate } from "../../utils/format";
 import { montarRelatorioFornecedor, montarRelatorioOperacao, montarRelatorioSobra } from "../../utils/relatorio";
 import { imprimirRelatorioFornecedor, imprimirRelatorioOperacao, imprimirRelatorioSobra } from "../../utils/relatorioPdf";
 import { Autocomplete } from "../ui/Autocomplete";
 import { Button } from "../ui/Button";
 import { DatePicker } from "../ui/DatePicker";
+import { DestinoChips } from "./DestinoChips";
 
 type TipoRelatorio = "operacao" | "fornecedor" | "sobra";
 
@@ -18,8 +18,6 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
   const { entradas, usandoBanco } = usePlanilha();
   const { fornecedores, produtos, clientes } = useData();
   const { showSuccess, showError } = useToast();
-  const { verColuna } = useAuth();
-  const verPreco = verColuna("preco");
   const [baixando, setBaixando] = useState(false);
   const [tipo, setTipo] = useState<TipoRelatorio>("operacao");
   const [de, setDe] = useState(dia);
@@ -113,7 +111,7 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
               tipo === "operacao"
                 ? imprimirRelatorioOperacao(operacao)
                 : tipo === "fornecedor"
-                  ? imprimirRelatorioFornecedor(fornecedor, verPreco)
+                  ? imprimirRelatorioFornecedor(fornecedor)
                   : imprimirRelatorioSobra(sobra)
             }
           >
@@ -190,7 +188,7 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
       {tipo === "operacao" ? (
         <PreviewOperacao relatorio={operacao} />
       ) : tipo === "fornecedor" ? (
-        <PreviewFornecedor relatorio={fornecedor} nome={fornecedorSel} verPreco={verPreco} />
+        <PreviewFornecedor relatorio={fornecedor} nome={fornecedorSel} />
       ) : (
         <PreviewSobra relatorio={sobra} nome={fornecedorSel} />
       )}
@@ -274,11 +272,9 @@ function PreviewOperacao({ relatorio }: { relatorio: ReturnType<typeof montarRel
 function PreviewFornecedor({
   relatorio,
   nome,
-  verPreco,
 }: {
   relatorio: ReturnType<typeof montarRelatorioFornecedor>;
   nome: string;
-  verPreco: boolean;
 }) {
   if (relatorio.grupos.length === 0) {
     return (
@@ -288,74 +284,81 @@ function PreviewFornecedor({
     );
   }
 
+  const feitoTotal = relatorio.grupos.reduce((soma, grupo) => soma + grupo.boa + grupo.fraca, 0);
+
   return (
     <div className="flex flex-col gap-5">
-      <div className={`grid gap-3 ${verPreco ? "grid-cols-2" : "grid-cols-1"}`}>
+      <div className="grid grid-cols-2 gap-3">
         <Card label="Caixas recebidas" value={relatorio.veio} />
-        {verPreco && <Card label="Total a pagar" value={formatCurrency(relatorio.valor)} />}
+        <Card label="Feito no dia" value={feitoTotal} />
       </div>
-      {relatorio.grupos.map((grupo) => (
-        <section key={grupo.produtor} className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-          <div className="flex items-center justify-between border-b border-neutral-100 bg-neutral-50 px-4 py-3">
-            <h3 className="text-sm font-bold text-neutral-800">{grupo.produtor}</h3>
-            <span className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
-              {grupo.veio} cx{verPreco ? ` · ${formatCurrency(grupo.valor)}` : ""}
-            </span>
-          </div>
-          <table className="w-full text-sm">
-            <thead>
-              <tr>
-                <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">Data</th>
-                <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">Mercadoria</th>
-                <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase text-neutral-500">Veio</th>
-                <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase text-success-600">Boa</th>
-                <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase text-warning-600">Fraca</th>
-                <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase text-neutral-500">Perda</th>
-                {verPreco && (
-                  <>
-                    <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase text-neutral-500">Preço</th>
-                    <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase text-neutral-500">Valor</th>
-                  </>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {grupo.linhas.map((linha, i) => (
-                <tr key={`${linha.data}-${linha.mercadoria}-${i}`} className="border-t border-neutral-100">
-                  <td className="px-4 py-2.5 font-medium text-neutral-800">{formatDate(linha.data)}</td>
-                  <td className="px-4 py-2.5 text-neutral-600">
-                    <p>{linha.mercadoria}</p>
-                    {linha.observacao ? <p className="mt-0.5 text-xs italic text-neutral-500">{linha.observacao}</p> : null}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{linha.veio}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-success-600">{linha.boa || "—"}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-warning-600">{linha.fraca || "—"}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">{linha.perda || "—"}</td>
-                  {verPreco && (
-                    <>
-                      <td className="px-4 py-2.5 text-right tabular-nums">
-                        {linha.preco == null && linha.precoFraco == null ? (
-                          "—"
-                        ) : (
-                          <span className="flex flex-col items-end leading-tight">
-                            {linha.preco != null && <span>{formatCurrency(linha.preco)}</span>}
-                            {linha.precoFraco != null && (
-                              <span className="text-warning-600">{formatCurrency(linha.precoFraco)}</span>
-                            )}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
-                        {linha.preco == null && linha.precoFraco == null ? "—" : formatCurrency(linha.valor)}
-                      </td>
-                    </>
-                  )}
+      {relatorio.grupos.map((grupo) => {
+        const feitoGrupo = grupo.boa + grupo.fraca;
+        return (
+          <section key={grupo.produtor} className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+            <div className="flex items-center justify-between border-b border-neutral-100 bg-neutral-50 px-4 py-3">
+              <h3 className="text-sm font-bold text-neutral-800">{grupo.produtor}</h3>
+              <span className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                {grupo.veio} veio · {feitoGrupo} feito
+              </span>
+            </div>
+            <table className="w-full text-sm">
+              <thead>
+                <tr>
+                  <th className="w-px whitespace-nowrap px-4 py-2.5 pr-2 text-left text-xs font-semibold uppercase text-neutral-500">
+                    Mercadoria
+                  </th>
+                  <th className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">
+                    Veio
+                  </th>
+                  <th className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">
+                    Feito
+                  </th>
+                  <th className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">
+                    Preço
+                  </th>
+                  <th className="border-l border-neutral-300 px-3 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">
+                    Destino
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      ))}
+              </thead>
+              <tbody>
+                {grupo.linhas.map((linha, i) => (
+                  <tr key={`${linha.data}-${linha.mercadoria}-${i}`} className="border-t border-neutral-100">
+                    <td className="w-px whitespace-nowrap px-4 py-2.5 pr-2 text-neutral-600">
+                      <p>{linha.mercadoria}</p>
+                      {linha.observacao ? <p className="mt-0.5 text-xs italic text-neutral-500">{linha.observacao}</p> : null}
+                    </td>
+                    <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">{linha.veio}</td>
+                    <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">{linha.boa + linha.fraca}</td>
+                    <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">
+                      {formatParPreco(linha.preco, linha.precoFraco)}
+                    </td>
+                    <td className="border-l border-neutral-300 px-3 py-2.5">
+                      {linha.destinos.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          <DestinoChips destinos={linha.destinos} />
+                        </div>
+                      ) : (
+                        <span className="text-neutral-400">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-neutral-800">
+                  <td className="w-px whitespace-nowrap px-4 py-2.5 pr-2 font-bold text-neutral-800">Total {grupo.produtor}</td>
+                  <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left font-bold tabular-nums">{grupo.veio}</td>
+                  <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left font-bold tabular-nums">{feitoGrupo}</td>
+                  <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5" />
+                  <td className="border-l border-neutral-300 px-3 py-2.5" />
+                </tr>
+              </tfoot>
+            </table>
+          </section>
+        );
+      })}
     </div>
   );
 }

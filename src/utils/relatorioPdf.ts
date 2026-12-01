@@ -1,5 +1,9 @@
+import type { DestinoEntrada } from "../types";
+import { abrevCliente } from "./abrev";
 import type { RelatorioCaixas } from "./caixas";
-import { formatCurrency, formatDate } from "./format";
+import { abrevTipo, destinoEhSobra, qtdDestino, tipoEhFraco, tipoEhPerda } from "./classificacao";
+import { formatDate, formatParPreco } from "./format";
+import type { LinhaComparacaoMercadoria } from "./pedido";
 import type { RelatorioFornecedor, RelatorioOperacao, RelatorioSobra } from "./relatorio";
 
 function esc(valor: string): string {
@@ -37,6 +41,19 @@ function estilos(): string {
       th, td { border-bottom: 1px solid #e5e5e5; padding: 6px 8px; text-align: left; }
       th { font-size: 10px; text-transform: uppercase; color: #737373; }
       td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+      table.folha th.mercadoria, table.folha td.mercadoria { width: 1%; white-space: nowrap; padding-right: 10px; }
+      table.folha th.veio, table.folha td.veio,
+      table.folha th.feito, table.folha td.feito,
+      table.folha th.preco, table.folha td.preco,
+      table.folha th.destino, table.folha td.destino { border-left: 1px solid #a3a3a3; padding-left: 10px; padding-right: 10px; }
+      table.folha th.veio, table.folha td.veio { width: 1%; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+      table.folha th.feito, table.folha td.feito { width: 1%; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+      table.folha th.preco, table.folha td.preco { width: 1%; white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+      .chip { display: inline-flex; align-items: center; border-radius: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700; background: #ecfdf5; color: #15803d; }
+      .chip.fr { background: #fffbeb; color: #b45309; }
+      .chip.perda { background: #fef2f2; color: #dc2626; }
+      .chip.sobra { background: #fffbeb; color: #b45309; }
       tfoot td { font-weight: 700; border-top: 2px solid #171717; }
       .cards { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
       .card { flex: 1; min-width: 110px; border: 1px solid #e5e5e5; border-radius: 8px; padding: 8px 10px; }
@@ -46,6 +63,12 @@ function estilos(): string {
       .grupo h3 { margin: 0 0 6px; font-size: 14px; }
       .obs { color: #525252; font-size: 11px; font-style: italic; margin-top: 2px; }
       .vazio { color: #737373; }
+      .sit { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+      .sit.bate { color: #16a34a; }
+      .sit.falta { color: #a16207; }
+      .sit.nao-chegou { color: #dc2626; }
+      .sit.do-estoque, .sit.sobra { color: #166534; }
+      .sit.sem-pedido { color: #a3a3a3; }
     </style>
   `;
 }
@@ -119,55 +142,79 @@ export function imprimirRelatorioOperacao(relatorio: RelatorioOperacao) {
   abrirImpressao(titulo, corpo);
 }
 
-export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor, verPreco = true) {
+function chipsDestino(destinos: DestinoEntrada[]): string {
+  if (destinos.length === 0) return `<span class="vazio">—</span>`;
+  const chips: string[] = [];
+  for (const destino of destinos) {
+    const tipo = destino.tipo?.trim();
+    const qtd = qtdDestino(destino) ?? 0;
+    const soFraca = !tipo && (destino.fraca ?? 0) > 0 && !(destino.boa ?? 0);
+    const osDois = !tipo && (destino.boa ?? 0) > 0 && (destino.fraca ?? 0) > 0;
+    const fraco = tipoEhFraco(tipo) || soFraca;
+    const ehPerda = tipoEhPerda(tipo);
+    const ehEstoque = destinoEhSobra(destino);
+    const tipoAbrev = abrevTipo(tipo);
+    if (ehEstoque) {
+      if (qtd > 0) {
+        const fr = (destino.fraca ?? 0) > 0 && !(destino.boa ?? 0) ? " fr" : "";
+        chips.push(`<span class="chip sobra">${qtd} sobra${fr}</span>`);
+      }
+    } else if (ehPerda) {
+      const perda = destino.perda ?? qtd;
+      if (perda > 0) chips.push(`<span class="chip perda">${perda} perda</span>`);
+    } else if (osDois) {
+      chips.push(`<span class="chip">${destino.boa} ${esc(abrevCliente(destino.cliente))}</span>`);
+      chips.push(`<span class="chip fr">${destino.fraca} ${esc(abrevCliente(destino.cliente))} fr</span>`);
+    } else if (qtd > 0) {
+      const extra = tipoAbrev ? ` ${esc(tipoAbrev)}` : fraco ? " fr" : "";
+      chips.push(`<span class="chip${fraco ? " fr" : ""}">${qtd} ${esc(abrevCliente(destino.cliente))}${extra}</span>`);
+    }
+    if (!ehPerda && !ehEstoque && (destino.perda ?? 0) > 0) {
+      chips.push(`<span class="chip perda">${destino.perda} perda</span>`);
+    }
+  }
+  return chips.length ? `<div class="chips">${chips.join("")}</div>` : `<span class="vazio">—</span>`;
+}
+
+export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
   const titulo = "Relatório por fornecedor";
+  const feitoTotal = relatorio.grupos.reduce((soma, grupo) => soma + grupo.boa + grupo.fraca, 0);
   const grupos = relatorio.grupos
     .map((grupo) => {
+      const feitoGrupo = grupo.boa + grupo.fraca;
       const linhas = grupo.linhas
         .map(
           (linha) => `
           <tr>
-            <td>${esc(formatDate(linha.data))}</td>
-            <td>${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
-            <td class="num">${linha.veio}</td>
-            <td class="num">${linha.boa}</td>
-            <td class="num">${linha.fraca}</td>
-            <td class="num">${linha.perda}</td>
-            ${
-              verPreco
-                ? `<td class="num">${
-                    linha.preco == null && linha.precoFraco == null
-                      ? "—"
-                      : [linha.preco != null ? formatCurrency(linha.preco) : null, linha.precoFraco != null ? formatCurrency(linha.precoFraco) : null]
-                          .filter(Boolean)
-                          .join("<br>")
-                  }</td>
-            <td class="num">${linha.preco == null && linha.precoFraco == null ? "—" : formatCurrency(linha.valor)}</td>`
-                : ""
-            }
+            <td class="mercadoria">${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
+            <td class="veio">${linha.veio}</td>
+            <td class="feito">${linha.boa + linha.fraca}</td>
+            <td class="preco">${esc(formatParPreco(linha.preco, linha.precoFraco))}</td>
+            <td class="destino">${chipsDestino(linha.destinos)}</td>
           </tr>`,
         )
         .join("");
       return `
         <div class="grupo">
           <h3>${esc(grupo.produtor)}</h3>
-          <table>
+          <table class="folha">
             <thead>
               <tr>
-                <th>Data</th><th>Mercadoria</th>
-                <th class="num">Veio</th><th class="num">Boa</th><th class="num">Fraca</th><th class="num">Perda</th>
-                ${verPreco ? `<th class="num">Preço</th><th class="num">Valor</th>` : ""}
+                <th class="mercadoria">Mercadoria</th>
+                <th class="veio">Veio</th>
+                <th class="feito">Feito</th>
+                <th class="preco">Preço</th>
+                <th class="destino">Destino</th>
               </tr>
             </thead>
             <tbody>${linhas}</tbody>
             <tfoot>
               <tr>
-                <td colspan="2">Total ${esc(grupo.produtor)}</td>
-                <td class="num">${grupo.veio}</td>
-                <td class="num">${grupo.boa}</td>
-                <td class="num">${grupo.fraca}</td>
-                <td class="num">${grupo.perda}</td>
-                ${verPreco ? `<td></td><td class="num">${formatCurrency(grupo.valor)}</td>` : ""}
+                <td class="mercadoria">Total ${esc(grupo.produtor)}</td>
+                <td class="veio">${grupo.veio}</td>
+                <td class="feito">${feitoGrupo}</td>
+                <td class="preco"></td>
+                <td class="destino"></td>
               </tr>
             </tfoot>
           </table>
@@ -179,7 +226,7 @@ export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor, verP
     ${cabecalho(titulo, relatorio.de, relatorio.ate, relatorio.grupos.length === 1 ? relatorio.grupos[0].produtor : undefined)}
     <div class="cards">
       <div class="card"><strong>${relatorio.veio}</strong><span>Caixas recebidas</span></div>
-      ${verPreco ? `<div class="card"><strong>${formatCurrency(relatorio.valor)}</strong><span>Total a pagar</span></div>` : ""}
+      <div class="card"><strong>${feitoTotal}</strong><span>Feito no dia</span></div>
     </div>
     ${relatorio.grupos.length === 0 ? `<p class="vazio">Nenhuma carga neste período.</p>` : grupos}
   `;
@@ -299,6 +346,50 @@ export function imprimirRelatorioCaixas(relatorio: RelatorioCaixas) {
           </table>`
     }
   `;
+  abrirImpressao(titulo, corpo);
+}
+
+function rotuloSituacao(linha: LinhaComparacaoMercadoria): string {
+  if (linha.status === "bate") return "bate";
+  if (linha.status === "falta") return `falta ${Math.abs(linha.saldo)}`;
+  if (linha.status === "nao-chegou") return "não chegou";
+  if (linha.status === "do-estoque") return "do estoque";
+  if (linha.status === "sobra") return `sobra ${linha.saldo}`;
+  return "sem pedido";
+}
+
+export function imprimirComparacaoMercadoria(linhas: LinhaComparacaoMercadoria[], data: string) {
+  const titulo = "Comparar mercadorias";
+  const corpo =
+    linhas.length === 0
+      ? `${cabecalho(titulo, data, data)}<p class="vazio">Ainda não tem carga nem pedido neste dia.</p>`
+      : `
+    ${cabecalho(titulo, data, data)}
+    <table>
+      <thead>
+        <tr>
+          <th>Mercadoria</th>
+          <th class="num">Estoque</th>
+          <th class="num">Veio</th>
+          <th class="num">Pedido</th>
+          <th>Situação</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${linhas
+          .map(
+            (linha) => `
+          <tr>
+            <td>${esc(linha.mercadoria)}</td>
+            <td class="num">${linha.estoque || "—"}</td>
+            <td class="num">${linha.veio || "—"}</td>
+            <td class="num">${linha.pedido || "—"}</td>
+            <td><span class="sit ${linha.status}">${esc(rotuloSituacao(linha))}</span></td>
+          </tr>`,
+          )
+          .join("")}
+      </tbody>
+    </table>`;
   abrirImpressao(titulo, corpo);
 }
 
