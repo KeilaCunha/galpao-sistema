@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Pencil, Plus, Scale, Search, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ClipboardList, Pencil, Plus, Scale, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AutorizarModal } from "../auth/AutorizarModal";
 import { CampoTravado } from "../auth/CampoTravado";
@@ -27,6 +27,7 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ComparacaoMercadoriaModal } from "./ComparacaoMercadoriaModal";
 import { DestinoChips } from "./DestinoChips";
 import { DestinosModal } from "./DestinosModal";
+import { ResumoCargaModal } from "./ResumoCargaModal";
 
 const cellClass =
   "h-9 w-full rounded-md bg-transparent px-2 text-sm text-neutral-700 placeholder:text-neutral-300 outline-none transition focus:bg-brand-50/70 focus:ring-2 focus:ring-brand-300";
@@ -63,6 +64,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
   const [filtroMercadoria, setFiltroMercadoria] = useState("");
   const [filtroCliente, setFiltroCliente] = useState("");
   const [compararAberto, setCompararAberto] = useState(false);
+  const [resumoId, setResumoId] = useState<string | null>(null);
   const podeEditarFeita = ehResponsavel(usuario) || modoLivre;
   const sentinelaRef = useRef<HTMLDivElement>(null);
 
@@ -75,6 +77,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
     setEditandoFeitaId(null);
     setEditandoTipoId(null);
     setCompararAberto(false);
+    setResumoId(null);
   }, [data]);
 
   const linhasVisiveis = useMemo(() => {
@@ -289,7 +292,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                           <p className="mt-0.5 text-xs font-medium text-danger-500">falta fazer {sobra}</p>
                         )}
                         {(status === "completo" || status === "excedente") && (
-                          <p className="mt-0.5 text-xs font-medium text-success-600">completo</p>
+                          <SeloCompleto onResumo={() => setResumoId(linha.id)} />
                         )}
                         {rendeu > 0 && (
                           <p className="text-xs font-medium text-brand-600">
@@ -349,7 +352,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                           <p className="mt-0.5 text-xs font-medium text-danger-500">falta fazer {sobra}</p>
                         )}
                         {(status === "completo" || status === "excedente") && (
-                          <p className="mt-0.5 text-xs font-medium text-success-600">completo</p>
+                          <SeloCompleto onResumo={() => setResumoId(linha.id)} />
                         )}
                         {rendeu > 0 && (
                           <p className="text-xs font-medium text-brand-600">
@@ -474,6 +477,13 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
         </Button>
       </div>
 
+      <ResumoCargaModal
+        open={!!resumoId}
+        data={data}
+        linha={linhas.find((linha) => linha.id === resumoId) ?? null}
+        onClose={() => setResumoId(null)}
+      />
+
       <ComparacaoMercadoriaModal
         open={compararAberto}
         data={data}
@@ -510,6 +520,23 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
         onLiberou={() => setPedido(null)}
       />
     </div>
+  );
+}
+
+function SeloCompleto({ onResumo }: { onResumo: () => void }) {
+  return (
+    <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-success-600">
+      completo
+      <button
+        type="button"
+        onClick={onResumo}
+        className="inline-flex items-center gap-0.5 rounded border border-success-200 bg-success-50 px-1.5 py-0.5 text-[11px] font-semibold text-success-700 hover:bg-success-100"
+        title="Ver a data e para quem foi esta carga"
+      >
+        <ClipboardList size={12} />
+        resumo
+      </button>
+    </p>
   );
 }
 
