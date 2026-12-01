@@ -31,10 +31,19 @@ export function ResumoCargaModal({ open, data, linha, onClose }: ResumoCargaModa
         <p className="text-sm text-neutral-500">Essa carga ainda não tem destino anotado.</p>
       ) : (
         <div className="space-y-4">
-          {grupos.map(([dia, destinos]) => (
+          {grupos.map(([dia, destinos]) => {
+            const daSobra = veioDaSobra(dia, data, destinos);
+            return (
             <section key={dia}>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
-                {weekdayLabel(dia)} · {formatDateLong(dia)}
+              <h3 className="flex flex-wrap items-center gap-1.5 text-xs font-semibold tracking-wide text-neutral-400">
+                {daSobra && (
+                  <span className="rounded bg-warning-50 px-1.5 py-0.5 font-bold uppercase text-warning-700">
+                    da sobra
+                  </span>
+                )}
+                <span className="uppercase">
+                  {weekdayLabel(dia)} · {formatDateLong(dia)}
+                </span>
               </h3>
               <ul className="mt-1.5 divide-y divide-neutral-100">
                 {destinos.map((destino) => (
@@ -50,7 +59,8 @@ export function ResumoCargaModal({ open, data, linha, onClose }: ResumoCargaModa
                 ))}
               </ul>
             </section>
-          ))}
+            );
+          })}
         </div>
       )}
     </Modal>
@@ -67,6 +77,12 @@ function agruparPorData(destinos: DestinoEntrada[], dataFolha: string): [string,
     mapa.set(dia, lista);
   }
   return [...mapa.entries()].sort(([a], [b]) => a.localeCompare(b));
+}
+
+/** Venda feita depois, a partir do que ficou no estoque. A marca fica na frente do dia. */
+function veioDaSobra(dia: string, chegada: string, destinos: DestinoEntrada[]): boolean {
+  if (destinos.some((destino) => destino.origem === "estoque" && !destinoEhSobra(destino))) return true;
+  return dia > chegada && destinos.some((destino) => !destinoEhSobra(destino));
 }
 
 function nomeDoDestino(destino: DestinoEntrada): string {
