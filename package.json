@@ -13,7 +13,7 @@
     "preview": "vite preview"
   },
   "engines": {
-    "node": ">=20"
+    "node": "24.x"
   },
   "dependencies": {
     "@nfewizard/danfe": "^1.0.8",
