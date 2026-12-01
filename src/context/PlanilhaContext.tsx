@@ -338,6 +338,8 @@ function tipoCaixaGuardado(
 
 type FeitaGuardada = { boa: number | null; fraca: number | null };
 
+const feitasInformadas = new Set<string>();
+
 function lembrarFeita(id: string, boa: number | null | undefined, fraca: number | null | undefined) {
   const mapa = loadFromStorage<Record<string, FeitaGuardada>>("entrada-feita-v1", {});
   if (boa == null && fraca == null) delete mapa[id];
@@ -620,6 +622,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         putAoSair(`/entradas/${entrada.id}`, {
           ...paraApi(entrada),
           autorizacaoToken: tokenLiberacao(entrada.id),
+          feitaInformada: feitasInformadas.has(entrada.id),
         });
       }
       for (const id of lerPedidosSujos()) {
@@ -691,7 +694,11 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         const enviada = paraApi(tela);
         const autorizacaoToken = tokenLiberacao(tela.id);
         void api
-          .put(`/entradas/${tela.id}`, { ...enviada, autorizacaoToken })
+          .put(`/entradas/${tela.id}`, {
+            ...enviada,
+            autorizacaoToken,
+            feitaInformada: feitasInformadas.has(tela.id),
+          })
           .then(() => {
             const agora = entradasRef.current.find((item) => item.id === entrada.id);
             if (!aindaEhEsta() || (agora && JSON.stringify(paraApi(agora)) !== JSON.stringify(enviada))) {
@@ -701,6 +708,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
+            feitasInformadas.delete(entrada.id);
             limparSuja(entrada.id);
             if (autorizacaoToken) {
               consumirLiberacao(entrada.id);
@@ -826,6 +834,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         if ("observacao" in patch) lembrarObservacao(id, patch.observacao);
         if ("tipoCaixa" in patch) lembrarTipoCaixa(id, patch.tipoCaixa);
         if ("feitaBoa" in patch || "feitaFraca" in patch) {
+          feitasInformadas.add(id);
           const atual = entradasRef.current.find((entrada) => entrada.id === id);
           lembrarFeita(
             id,

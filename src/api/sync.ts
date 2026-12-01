@@ -41,7 +41,7 @@ export function retomarSync() {
 }
 
 async function tick() {
-  if (!ligado || pausas > 0 || pendentes.size > 0) return;
+  if (!ligado || pausas > 0) return;
   try {
     const meta = await api.get<{ versao: number }>("/versao");
     if (meta.versao === versaoLocal) return;

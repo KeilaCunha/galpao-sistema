@@ -505,10 +505,7 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
   };
   const antigas = await carregarEntradas();
   const antiga = antigas.find((entrada) => entrada.id === id);
-  const bodyFeitaBoa = numero(body.feitaBoa);
-  const bodyFeitaFraca = numero(body.feitaFraca);
-  const limparFeita = body.feitaInformada === true && bodyFeitaBoa == null && bodyFeitaFraca == null;
-  if (antiga && bodyFeitaBoa == null && bodyFeitaFraca == null && !limparFeita) {
+  if (antiga && body.feitaInformada !== true) {
     nova.feitaBoa = antiga.feitaBoa ?? null;
     nova.feitaFraca = antiga.feitaFraca ?? null;
   }
