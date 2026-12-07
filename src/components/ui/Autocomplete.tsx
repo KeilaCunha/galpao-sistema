@@ -32,10 +32,10 @@ function acharCadastrado(texto: string, lista: string[]): string | undefined {
 }
 
 function mensagemNaoCadastrado(nome: string, tipo?: AutocompleteProps["tipoItem"]): string {
-  if (tipo === "produto") return `Produto "${nome}" não está cadastrado`;
-  if (tipo === "cliente") return `Cliente "${nome}" não está cadastrado`;
-  if (tipo === "fornecedor") return `Fornecedor "${nome}" não está cadastrado`;
-  return `"${nome}" não está cadastrado`;
+  if (tipo === "produto") return `Produto "${nome}" não tem cadastro`;
+  if (tipo === "cliente") return `Cliente "${nome}" não tem cadastro`;
+  if (tipo === "fornecedor") return `Fornecedor "${nome}" não tem cadastro`;
+  return `"${nome}" não tem cadastro`;
 }
 
 export function Autocomplete({
@@ -107,10 +107,23 @@ export function Autocomplete({
     setAberto(false);
   }
 
-  function avisarEReverter(mensagem: string) {
-    setAviso(mensagem);
-    setRascunho(value);
+  function guardarTexto(texto: string) {
+    const termoAtual = texto.trim();
+    if (!termoAtual) {
+      limparCampo();
+      return;
+    }
+    const oficial = acharCadastrado(termoAtual, sugestoes);
+    if (oficial) {
+      escolher(oficial);
+      return;
+    }
     setAberto(false);
+    setIndice(-1);
+    setAviso(mensagemNaoCadastrado(termoAtual, tipoItem));
+    const anterior = acharCadastrado(value, sugestoes) ?? "";
+    setRascunho(anterior);
+    if (value !== anterior) onChange(anterior);
   }
 
   function limparCampo() {
@@ -125,16 +138,12 @@ export function Autocomplete({
       limparCampo();
       return;
     }
-    if (cadastrado) {
-      escolher(cadastrado);
-      return;
-    }
     const escolhido = indice >= 0 ? filtradas[indice] : filtradas[0];
     if (escolhido) {
       escolher(escolhido);
       return;
     }
-    avisarEReverter(mensagemNaoCadastrado(termo, tipoItem));
+    guardarTexto(rascunho);
   }
 
   function aoSair() {
@@ -142,23 +151,7 @@ export function Autocomplete({
       escolheuRef.current = false;
       return;
     }
-    if (!termo) {
-      limparCampo();
-      return;
-    }
-    if (cadastrado) {
-      escolher(cadastrado);
-      return;
-    }
-    if (indice >= 0 && filtradas[indice]) {
-      escolher(filtradas[indice]);
-      return;
-    }
-    if (filtradas.length > 0) {
-      avisarEReverter("Selecione um cadastro da lista");
-      return;
-    }
-    avisarEReverter(mensagemNaoCadastrado(termo, tipoItem));
+    guardarTexto(rascunho);
   }
 
   useLayoutEffect(() => {
@@ -195,8 +188,9 @@ export function Autocomplete({
         }
         value={rascunho}
         onChange={(e) => {
+          const texto = e.target.value;
           escolheuRef.current = false;
-          setRascunho(e.target.value);
+          setRascunho(texto);
           setAviso("");
           setAberto(true);
         }}
@@ -207,7 +201,6 @@ export function Autocomplete({
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
-            setRascunho(value);
             setAviso("");
             setAberto(false);
             return;
@@ -216,7 +209,10 @@ export function Autocomplete({
           if (e.key === "ArrowDown") {
             e.preventDefault();
             if (filtradas.length === 0) return;
-            setIndice((atual) => (atual < 0 ? 0 : Math.min(atual + 1, filtradas.length - 1)));
+            setIndice((atual) => {
+              const base = atual < 0 ? 0 : atual;
+              return Math.min(base + 1, filtradas.length - 1);
+            });
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             if (filtradas.length === 0) return;
@@ -245,7 +241,9 @@ export function Autocomplete({
                 {mensagemNaoCadastrado(termo, tipoItem)}
               </p>
             ) : (
-              filtradas.map((item, i) => (
+              filtradas.map((item, i) => {
+                const selecionado = i === (indice < 0 ? 0 : indice);
+                return (
                 <button
                   key={item}
                   type="button"
@@ -255,14 +253,15 @@ export function Autocomplete({
                     escolher(item);
                   }}
                   className={
-                    i === indice
+                    selecionado
                       ? "flex w-full bg-brand-50 px-3 py-2 text-left text-sm text-neutral-800"
                       : "flex w-full px-3 py-2 text-left text-sm text-neutral-700 transition hover:bg-brand-50"
                   }
                 >
                   {item}
                 </button>
-              ))
+                );
+              })
             )}
           </div>,
           document.body,

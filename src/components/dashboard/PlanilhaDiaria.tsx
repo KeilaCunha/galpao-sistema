@@ -235,19 +235,13 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                   )}
                   {vis.qtd && (
                   <td className="p-1 align-top">
-                    <CampoTravado travado={travado(linha.id, "qtd")} onLiberar={() => setPedido({ id: linha.id, campos: ["qtd"] })}>
-                      <div className="leading-tight">
-                        <input
-                          type="number"
-                          min={0}
-                          className={cellClass}
-                          value={linha.qtd || ""}
-                          onChange={(e) =>
-                            updateEntrada(linha.id, { qtd: e.target.value === "" ? 0 : Number(e.target.value) })
-                          }
-                          placeholder="0"
-                          disabled={travado(linha.id, "qtd")}
-                        />
+                    <div className="leading-tight">
+                      <CampoQtdVeio
+                        qtd={linha.qtd}
+                        travado={travado(linha.id, "qtd")}
+                        onLiberar={() => setPedido({ id: linha.id, campos: ["qtd"] })}
+                        onChange={(qtd) => updateEntrada(linha.id, { qtd })}
+                      />
                         <CampoTipoCaixa
                           tipo={tipoCaixaDaEntrada(linha)}
                           tipos={nomesTipoCaixa(tiposCaixa)}
@@ -260,8 +254,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                             setEditandoTipoId(null);
                           }}
                         />
-                      </div>
-                    </CampoTravado>
+                    </div>
                   </td>
                   )}
                   {vis.qtdFeita && (
@@ -591,6 +584,44 @@ function CampoFiltro({
         className="h-8 w-full rounded-md border border-neutral-200 bg-neutral-50 pl-7 pr-2 text-xs font-medium text-neutral-700 placeholder:font-normal placeholder:normal-case placeholder:text-neutral-400 outline-none transition focus:border-brand-400 focus:bg-white focus:ring-2 focus:ring-brand-200"
       />
     </label>
+  );
+}
+
+function CampoQtdVeio({
+  qtd,
+  travado,
+  onChange,
+  onLiberar,
+}: {
+  qtd: number | null;
+  travado: boolean;
+  onChange: (qtd: number) => void;
+  onLiberar: () => void;
+}) {
+  const [focado, setFocado] = useState(false);
+  const [texto, setTexto] = useState("");
+  const mostrado = focado ? texto : qtd && qtd > 0 ? String(qtd) : "";
+
+  return (
+    <CampoTravado travado={travado && !focado} onLiberar={onLiberar}>
+      <input
+        inputMode="numeric"
+        className={cellClass}
+        value={mostrado}
+        placeholder="0"
+        disabled={travado && !focado}
+        onFocus={() => {
+          setFocado(true);
+          setTexto(qtd && qtd > 0 ? String(qtd) : "");
+        }}
+        onChange={(e) => {
+          const digitos = e.target.value.replace(/\D/g, "");
+          setTexto(digitos);
+          onChange(digitos === "" ? 0 : Number(digitos));
+        }}
+        onBlur={() => setFocado(false)}
+      />
+    </CampoTravado>
   );
 }
 

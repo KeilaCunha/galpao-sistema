@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, apiRemota, checarBanco, consumirLiberacao, ErroApi, putAoSair, tokenLiberacao } from "../api/http";
-import { idsPendentes, limparPendente, marcarPendente, ouvirSync, registrarVersao } from "../api/sync";
+import { idsPendentes, invalidarSyncEmCurso, limparPendente, marcarPendente, ouvirSync, registrarVersao } from "../api/sync";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 import type {
@@ -218,7 +218,7 @@ function entradaPersistivel(entrada: EntradaLancamento): boolean {
       entrada.observacao?.trim() ||
       entrada.feitaBoa != null ||
       entrada.feitaFraca != null ||
-      (entrada.destinos ?? []).some(destinoPersistivel),
+      (entrada.destinos ?? []).some(destinoEnviavel),
   );
 }
 
@@ -670,6 +670,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
 
   function agendarSalvar(entrada: EntradaLancamento) {
     if (!bancoRef.current) return;
+    invalidarSyncEmCurso();
     marcarPendente(entrada.id);
     const atual = timers.current.get(entrada.id);
     if (atual) window.clearTimeout(atual);
@@ -700,6 +701,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             feitaInformada: feitasInformadas.has(tela.id),
           })
           .then(() => {
+            invalidarSyncEmCurso();
             const agora = entradasRef.current.find((item) => item.id === entrada.id);
             if (!aindaEhEsta() || (agora && JSON.stringify(paraApi(agora)) !== JSON.stringify(enviada))) {
               if (agora) {
@@ -753,6 +755,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     if (!pedidoPersistivel(pedido)) return;
     marcarPedidoSujo(pedido.id);
     if (!bancoRef.current) return;
+    invalidarSyncEmCurso();
     marcarPendente(pedido.id);
     const atual = timers.current.get(pedido.id);
     if (atual) window.clearTimeout(atual);
@@ -774,6 +777,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         void api
           .put<{ apagado?: boolean }>(`/pedidos/${tela.id}`, enviado)
           .then((resposta) => {
+            invalidarSyncEmCurso();
             const naTela = pedidosRef.current.find((item) => item.id === pedido.id);
             if (!aindaEhEsta()) {
               if (!naTela) void api.delete(`/pedidos/${pedido.id}`);

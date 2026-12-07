@@ -18,6 +18,12 @@ let timer: number | null = null;
 let versaoLocal = -1;
 let ligado = false;
 let pausas = 0;
+let geracao = 0;
+
+/** Descarta um GET /sync que já estava no ar, para um pacote antigo não apagar o que acabou de ser digitado. */
+export function invalidarSyncEmCurso() {
+  geracao += 1;
+}
 
 export function marcarPendente(id: string) {
   pendentes.add(id);
@@ -42,10 +48,13 @@ export function retomarSync() {
 
 async function tick() {
   if (!ligado || pausas > 0) return;
+  const visto = geracao;
   try {
     const meta = await api.get<{ versao: number }>("/versao");
+    if (!ligado || pausas > 0 || visto !== geracao) return;
     if (meta.versao === versaoLocal) return;
     const pacote = await api.get<PacoteSync>("/sync");
+    if (!ligado || pausas > 0 || visto !== geracao || pendentes.size > 0) return;
     versaoLocal = pacote.versao;
     for (const ouvinte of ouvintes) ouvinte(pacote);
   } catch {
