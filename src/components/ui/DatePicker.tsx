@@ -1,5 +1,5 @@
 import { CalendarDays, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as TeclaReact, type ReactNode } from "react";
 import { formatDate, toISODate } from "../../utils/format";
 
 const MESES = [
@@ -24,6 +24,14 @@ function partes(iso: string) {
   return { ano: ano || 2026, mes: (mes || 1) - 1, dia: dia || 1 };
 }
 
+type ParteData = "dia" | "mes" | "ano";
+
+const FAIXA: Record<ParteData, [number, number]> = {
+  dia: [0, 2],
+  mes: [3, 5],
+  ano: [6, 10],
+};
+
 function parseDataBr(valor: string): string | null {
   const match = valor.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (!match) return null;
@@ -33,6 +41,14 @@ function parseDataBr(valor: string): string | null {
   const iso = `${ano}-${mes}-${dia}`;
   const data = new Date(Number(ano), Number(mes) - 1, Number(dia));
   return toISODate(data) === iso ? iso : null;
+}
+
+function textoComDigitos(iso: string, parte: ParteData, digitos: string): string {
+  const [dia, mes, ano] = formatDate(iso).split("/");
+  const slot = (max: number) => digitos.padEnd(max, " ").slice(0, max);
+  if (parte === "dia") return `${slot(2)}/${mes}/${ano}`;
+  if (parte === "mes") return `${dia}/${slot(2)}/${ano}`;
+  return `${dia}/${mes}/${slot(4)}`;
 }
 
 export function DatePicker({
@@ -49,12 +65,31 @@ export function DatePicker({
   const [aberto, setAberto] = useState(false);
   const [texto, setTexto] = useState(() => formatDate(value));
   const [visao, setVisao] = useState(() => partes(value));
+  const [parte, setParte] = useState<ParteData>("dia");
   const caixa = useRef<HTMLDivElement>(null);
+  const campo = useRef<HTMLInputElement>(null);
+  const parteRef = useRef<ParteData>("dia");
+  const digitosRef = useRef("");
+  const acabouDeFocar = useRef(false);
   const hoje = toISODate();
 
   useEffect(() => {
+    if (digitosRef.current) return;
     setTexto(formatDate(value));
   }, [value]);
+
+  useEffect(() => {
+    const el = campo.current;
+    if (!el || document.activeElement !== el) return;
+    const [ini, fim] = FAIXA[parte];
+    const marcarFaixa = () => {
+      if (document.activeElement !== el) return;
+      el.setSelectionRange(ini, fim);
+    };
+    marcarFaixa();
+    const quadro = requestAnimationFrame(marcarFaixa);
+    return () => cancelAnimationFrame(quadro);
+  }, [texto, parte]);
 
   useEffect(() => {
     if (aberto) setVisao(partes(value));
@@ -93,6 +128,112 @@ export function DatePicker({
     setVisao((atual) => ({ ...atual, ano: atual.ano + delta }));
   }
 
+  function marcar(proxima: ParteData) {
+    parteRef.current = proxima;
+    digitosRef.current = "";
+    setParte(proxima);
+    setTexto(formatDate(value));
+    const el = campo.current;
+    const [ini, fim] = FAIXA[proxima];
+    const aplicar = () => {
+      if (!el || document.activeElement !== el) return;
+      el.setSelectionRange(ini, fim);
+    };
+    aplicar();
+    requestAnimationFrame(aplicar);
+  }
+
+  function digitar(digito: string) {
+    const atual = parteRef.current;
+    const max = atual === "ano" ? 4 : 2;
+    if (digitosRef.current.length >= max) return;
+    const buffer = digitosRef.current + digito;
+    const p = partes(value);
+    const primeiro = Number(buffer[0]);
+    const fechou =
+      atual === "ano"
+        ? buffer.length === 4
+        : buffer.length === 2 || (buffer.length === 1 && primeiro > (atual === "dia" ? 3 : 1));
+
+    if (!fechou) {
+      digitosRef.current = buffer;
+      setTexto(textoComDigitos(value, atual, buffer));
+      return;
+    }
+
+    let dia = p.dia;
+    let mes = p.mes;
+    let ano = p.ano;
+    const n = Number(buffer);
+    if (atual === "dia") dia = Math.min(31, Math.max(1, n));
+    if (atual === "mes") mes = Math.min(12, Math.max(1, n)) - 1;
+    if (atual === "ano" && (n < 1900 || n > 2100)) {
+      digitosRef.current = "";
+      setTexto(formatDate(value));
+      return;
+    }
+    if (atual === "ano") ano = n;
+    dia = Math.min(dia, new Date(ano, mes + 1, 0).getDate());
+    const iso = toISODate(new Date(ano, mes, dia));
+    digitosRef.current = "";
+    setTexto(formatDate(iso));
+    onChange(iso);
+    const ordem: ParteData[] = ["dia", "mes", "ano"];
+    const proxima = ordem[Math.min(ordem.indexOf(atual) + 1, 2)];
+    parteRef.current = proxima;
+    setParte(proxima);
+  }
+
+  function aoTeclar(evento: TeclaReact<HTMLInputElement>) {
+    const ordem: ParteData[] = ["dia", "mes", "ano"];
+    const indice = ordem.indexOf(parteRef.current);
+    if (evento.key === "ArrowRight" || evento.key === "/" || evento.key === ".") {
+      evento.preventDefault();
+      marcar(ordem[Math.min(indice + 1, 2)]);
+      return;
+    }
+    if (evento.key === "ArrowLeft") {
+      evento.preventDefault();
+      marcar(ordem[Math.max(indice - 1, 0)]);
+      return;
+    }
+    if (evento.key === "Backspace") {
+      evento.preventDefault();
+      if (digitosRef.current) {
+        digitosRef.current = digitosRef.current.slice(0, -1);
+        setTexto(
+          digitosRef.current
+            ? textoComDigitos(value, parteRef.current, digitosRef.current)
+            : formatDate(value),
+        );
+      } else if (indice > 0) {
+        marcar(ordem[indice - 1]);
+      }
+      return;
+    }
+    if (evento.key === "ArrowUp" || evento.key === "ArrowDown") {
+      evento.preventDefault();
+      const delta = evento.key === "ArrowUp" ? 1 : -1;
+      const p = partes(value);
+      const data = new Date(
+        p.ano + (parteRef.current === "ano" ? delta : 0),
+        p.mes + (parteRef.current === "mes" ? delta : 0),
+        p.dia + (parteRef.current === "dia" ? delta : 0),
+      );
+      digitosRef.current = "";
+      const iso = toISODate(data);
+      setTexto(formatDate(iso));
+      onChange(iso);
+      return;
+    }
+    if (/^\d$/.test(evento.key)) {
+      evento.preventDefault();
+      digitar(evento.key);
+      return;
+    }
+    if (evento.key.length === 1 && !evento.ctrlKey && !evento.metaKey) evento.preventDefault();
+  }
+
   return (
     <div ref={caixa} className="relative">
       {label && (
@@ -109,18 +250,56 @@ export function DatePicker({
       ) : (
         <div className="flex h-10 w-[10.5rem] items-center rounded-lg border border-neutral-200 bg-white focus-within:border-brand-400 focus-within:ring-4 focus-within:ring-brand-100">
           <input
-            className="h-full min-w-0 flex-1 bg-transparent px-3 text-sm text-neutral-700 outline-none"
+            ref={campo}
+            className="h-full min-w-0 flex-1 overflow-hidden bg-transparent px-3 text-sm tabular-nums tracking-wide text-neutral-700 outline-none selection:bg-blue-500 selection:text-white"
             inputMode="numeric"
+            autoComplete="off"
+            spellCheck={false}
             placeholder="01/11/2026"
             value={texto}
-            onChange={(e) => {
-              const valor = e.target.value;
-              setTexto(valor);
-              const parsed = parseDataBr(valor);
-              if (parsed) onChange(parsed);
+            onKeyDown={aoTeclar}
+            onChange={() => {}}
+            onPaste={(evento) => {
+              evento.preventDefault();
+              const parsed = parseDataBr(evento.clipboardData.getData("text"));
+              if (!parsed) return;
+              digitosRef.current = "";
+              setTexto(formatDate(parsed));
+              onChange(parsed);
             }}
-            onBlur={() => setTexto(formatDate(value))}
-            onFocus={() => setAberto(false)}
+            onMouseDown={(evento) => {
+              if (document.activeElement === evento.currentTarget) return;
+              evento.preventDefault();
+              acabouDeFocar.current = true;
+              evento.currentTarget.focus();
+              marcar("dia");
+            }}
+            onFocus={() => {
+              setAberto(false);
+              acabouDeFocar.current = true;
+              marcar("dia");
+            }}
+            onMouseUp={(evento) => {
+              if (acabouDeFocar.current) {
+                acabouDeFocar.current = false;
+                marcar("dia");
+                return;
+              }
+              const caixaEl = evento.currentTarget.getBoundingClientRect();
+              const estilo = getComputedStyle(evento.currentTarget);
+              const recuo = Number.parseFloat(estilo.paddingLeft) || 0;
+              const largura =
+                evento.currentTarget.clientWidth -
+                recuo -
+                (Number.parseFloat(estilo.paddingRight) || 0);
+              const x = evento.clientX - caixaEl.left - recuo;
+              const indice = largura > 0 ? Math.round((x / largura) * 10) : 0;
+              marcar(indice <= 2 ? "dia" : indice <= 5 ? "mes" : "ano");
+            }}
+            onBlur={() => {
+              digitosRef.current = "";
+              setTexto(formatDate(value));
+            }}
           />
           <button
             type="button"
