@@ -58,7 +58,7 @@ function destinoPreenchido(destino) {
   const cliente = String(destino?.cliente ?? "").trim();
   if (!cliente) return false;
   const tipo = String(destino?.tipo ?? "").trim().toLowerCase();
-  if (tipo === "estoque" || cliente.toLowerCase() === "estoque") return false;
+  if (tipo === "estoque" || tipo.startsWith("estoque ") || tipo === "sobra" || cliente.toLowerCase() === "estoque") return false;
   return true;
 }
 

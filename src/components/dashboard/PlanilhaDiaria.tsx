@@ -625,11 +625,21 @@ function CampoQtdVeio({
   );
 }
 
-function CampoObservacao({ value, onChange }: { value: string; onChange: (valor: string) => void }) {
+export function CampoObservacao({
+  value,
+  onChange,
+  largo,
+}: {
+  value: string;
+  onChange: (valor: string) => void;
+  largo?: boolean;
+}) {
   const preenchida = Boolean(value.trim());
   return (
     <input
-      className={`h-9 w-[4.5rem] shrink-0 rounded-md border px-1.5 text-xs font-medium outline-none placeholder:font-normal ${
+      className={`h-9 shrink-0 rounded-md border px-1.5 text-xs font-medium outline-none placeholder:font-normal ${
+        largo ? "w-[4.75rem]" : "w-[4.5rem]"
+      } ${
         preenchida
           ? "border-amber-400 bg-amber-100 text-neutral-900"
           : "border-amber-300 bg-amber-50 text-neutral-800 placeholder:text-amber-800/55"

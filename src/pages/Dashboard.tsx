@@ -6,7 +6,7 @@ import { BotaoTema } from "../components/layout/BotaoTema";
 import { DestinoChips } from "../components/dashboard/DestinoChips";
 import { DestinosModal } from "../components/dashboard/DestinosModal";
 import { PedidoModal } from "../components/dashboard/PedidoModal";
-import { PlanilhaDiaria } from "../components/dashboard/PlanilhaDiaria";
+import { CampoObservacao, PlanilhaDiaria } from "../components/dashboard/PlanilhaDiaria";
 import { CaixasPainel } from "../components/dashboard/CaixasPainel";
 import { RelatoriosPainel } from "../components/dashboard/RelatoriosPainel";
 import { CarregamentoPainel } from "../components/dashboard/CarregamentoPainel";
@@ -16,7 +16,7 @@ import { DatePicker } from "../components/ui/DatePicker";
 import { useAuth } from "../context/AuthContext";
 import { useData } from "../context/DataContext";
 import { usePlanilha } from "../context/PlanilhaContext";
-import { abrevMercadoria, chaveMercadoria } from "../utils/abrev";
+import { abrevCliente, abrevMercadoria, chaveMercadoria } from "../utils/abrev";
 import {
   compararLancamento,
   destinosDoEstoqueNoDia,
@@ -25,6 +25,7 @@ import {
   restanteEntradaDireto,
   sobraOriginal,
 } from "../utils/alocacao";
+import { rotulosSobra } from "../utils/classificacao";
 import { destinoPersistivel, diaTudoFeito } from "../utils/destino";
 import { addDays, formatDateLong, weekdayLabel } from "../utils/format";
 import { montarPorCliente, type ChipCliente, type LinhaPorCliente } from "../utils/pedido";
@@ -156,6 +157,7 @@ export default function Dashboard() {
     removePedido,
     getLinhas,
     garantirLinhasDoDia,
+    updateEntrada,
     resumo,
     sobras,
     statusBanco,
@@ -168,6 +170,7 @@ export default function Dashboard() {
   const [destinoSobraId, setDestinoSobraId] = useState<string | null>(null);
   const [filtroSobraFornecedor, setFiltroSobraFornecedor] = useState("");
   const [filtroSobraMercadoria, setFiltroSobraMercadoria] = useState("");
+  const [filtroSobraCliente, setFiltroSobraCliente] = useState("");
   const [pedidoAberto, setPedidoAberto] = useState(false);
   const [pedidoCliente, setPedidoCliente] = useState("");
 
@@ -218,16 +221,30 @@ export default function Dashboard() {
   }, [sobrasPendentes, entradas, data]);
 
   const estoqueFiltrado = useMemo(() => {
-    const filtrando = Boolean(filtroSobraFornecedor.trim() || filtroSobraMercadoria.trim());
+    const filtrando = Boolean(
+      filtroSobraFornecedor.trim() || filtroSobraMercadoria.trim() || filtroSobraCliente.trim(),
+    );
     if (!filtrando) return estoqueExibicao;
     return estoqueExibicao
       .map((dia) => {
-        const itens = dia.itens.filter(
-          (item) =>
-            correspondeBusca(item.produtor, filtroSobraFornecedor) &&
-            (correspondeBusca(item.mercadoria, filtroSobraMercadoria) ||
-              correspondeBusca(item.abrev, filtroSobraMercadoria)),
-        );
+        const itens = dia.itens.filter((item) => {
+          if (!correspondeBusca(item.produtor, filtroSobraFornecedor)) return false;
+          if (
+            !correspondeBusca(item.mercadoria, filtroSobraMercadoria) &&
+            !correspondeBusca(item.abrev, filtroSobraMercadoria)
+          ) {
+            return false;
+          }
+          if (!filtroSobraCliente.trim()) return true;
+          const entrada = entradas.find((e) => e.id === item.entradaId);
+          if (!entrada) return false;
+          return destinosDoEstoqueNoDia(entrada, data)
+            .filter(destinoPersistivel)
+            .some((destino) => {
+              const nome = destino.cliente || "";
+              return correspondeBusca(nome, filtroSobraCliente) || correspondeBusca(abrevCliente(nome), filtroSobraCliente);
+            });
+        });
         return {
           ...dia,
           itens,
@@ -235,7 +252,7 @@ export default function Dashboard() {
         };
       })
       .filter((dia) => dia.itens.length > 0);
-  }, [estoqueExibicao, filtroSobraFornecedor, filtroSobraMercadoria]);
+  }, [estoqueExibicao, entradas, data, filtroSobraFornecedor, filtroSobraMercadoria, filtroSobraCliente]);
 
   const saidasPorCliente = useMemo(() => montarPorCliente(entradas, pedidos, data), [entradas, pedidos, data]);
 
@@ -582,7 +599,7 @@ export default function Dashboard() {
               </div>
             ) : (
               <div className="flex flex-col gap-5">
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-2 sm:grid-cols-3">
                   <CampoFiltroSobra
                     value={filtroSobraFornecedor}
                     onChange={setFiltroSobraFornecedor}
@@ -593,10 +610,15 @@ export default function Dashboard() {
                     onChange={setFiltroSobraMercadoria}
                     placeholder="Pesquisar mercadoria"
                   />
+                  <CampoFiltroSobra
+                    value={filtroSobraCliente}
+                    onChange={setFiltroSobraCliente}
+                    placeholder="Pesquisar cliente"
+                  />
                 </div>
                 {estoqueFiltrado.length === 0 ? (
                   <div className="rounded-xl border border-neutral-200 bg-white px-4 py-10 text-center">
-                    <p className="text-sm font-medium text-neutral-500">Nenhuma sobra com esse fornecedor ou mercadoria.</p>
+                    <p className="text-sm font-medium text-neutral-500">Nenhuma sobra com esse fornecedor, mercadoria ou cliente.</p>
                   </div>
                 ) : (
                   estoqueFiltrado.map((dia) => (
@@ -616,6 +638,7 @@ export default function Dashboard() {
                             <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">Mercadoria</th>
                             <th className="w-28 px-4 py-2.5 text-right text-xs font-semibold uppercase text-danger-500">Sobra</th>
                             <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">Destino</th>
+                            <th className="w-24 px-2 py-2.5 text-left text-xs font-semibold uppercase text-neutral-500">Obs</th>
                             <th className="w-28 px-4 py-2.5" />
                           </tr>
                         </thead>
@@ -626,6 +649,7 @@ export default function Dashboard() {
                               ? destinosDoEstoqueNoDia(entrada, data).filter(destinoPersistivel)
                               : [];
                             const original = item.original || item.restante;
+                            const classesSobra = rotulosSobra(entrada?.destinos ?? []);
                             return (
                               <tr key={item.entradaId} className="border-t border-neutral-100">
                                 <td className="px-4 py-3 font-semibold text-neutral-800">{item.produtor}</td>
@@ -642,7 +666,9 @@ export default function Dashboard() {
                                     }`}
                                   >
                                     {original} cx
-                                    {item.fraca > 0 ? (
+                                    {classesSobra.length > 0 ? (
+                                      <span className="ml-1 text-[10px] font-extrabold uppercase">{classesSobra.join(" · ")}</span>
+                                    ) : item.fraca > 0 ? (
                                       <sup className="ml-0.5 text-[9px] font-extrabold">
                                         {item.fraca >= item.restante ? "fr" : `${item.fraca} fr`}
                                       </sup>
@@ -655,7 +681,9 @@ export default function Dashboard() {
                                     {item.restante > 0 && (
                                       <span className="inline-flex items-center rounded-md border border-dashed border-danger-500/50 bg-danger-50 px-2 py-0.5 text-xs font-bold text-danger-600">
                                         {item.restante} sobra
-                                        {item.fraca > 0 ? (
+                                        {classesSobra.length > 0 ? (
+                                          ` ${classesSobra.join(" · ")}`
+                                        ) : item.fraca > 0 ? (
                                           <sup className="ml-0.5 text-[9px] font-extrabold">
                                             {item.fraca >= item.restante ? "fr" : `${item.fraca} fr`}
                                           </sup>
@@ -666,6 +694,13 @@ export default function Dashboard() {
                                       <span className="text-xs text-neutral-400">—</span>
                                     )}
                                   </div>
+                                </td>
+                                <td className="px-2 py-3">
+                                  <CampoObservacao
+                                    largo
+                                    value={entrada?.observacao ?? ""}
+                                    onChange={(observacao) => updateEntrada(item.entradaId, { observacao })}
+                                  />
                                 </td>
                                 <td className="px-4 py-3 text-right">
                                   {pode("destinos") && (

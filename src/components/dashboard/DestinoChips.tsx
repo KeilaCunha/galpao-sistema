@@ -1,6 +1,6 @@
 import type { DestinoEntrada } from "../../types";
 import { abrevCliente } from "../../utils/abrev";
-import { abrevTipo, destinoEhSobra, qtdDestino, tipoEhFraco, tipoEhPerda } from "../../utils/classificacao";
+import { abrevTipo, destinoEhSobra, qtdDestino, rotuloClasseSobra, tipoEhFraco, tipoEhPerda } from "../../utils/classificacao";
 
 export function DestinoChips({ destinos }: { destinos: DestinoEntrada[] }) {
   return (
@@ -19,7 +19,9 @@ export function DestinoChips({ destinos }: { destinos: DestinoEntrada[] }) {
               qtd > 0 ? (
                 <span className="inline-flex items-center rounded-md bg-warning-50 px-2 py-0.5 text-xs font-bold text-warning-700">
                   {qtd} sobra
-                  {(destino.fraca ?? 0) > 0 && !(destino.boa ?? 0) ? (
+                  {rotuloClasseSobra(destino.tipo) ? (
+                    ` ${rotuloClasseSobra(destino.tipo)}`
+                  ) : (destino.fraca ?? 0) > 0 && !(destino.boa ?? 0) ? (
                     <sup className="ml-0.5 text-[9px] font-extrabold">fr</sup>
                   ) : null}
                 </span>

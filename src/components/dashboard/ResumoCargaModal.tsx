@@ -1,5 +1,5 @@
 import type { DestinoEntrada, LinhaPlanilha } from "../../types";
-import { abrevTipo, destinoEhSobra, tipoEhPerda } from "../../utils/classificacao";
+import { abrevTipo, destinoEhSobra, rotuloClasseSobra, tipoEhPerda } from "../../utils/classificacao";
 import { destinoTemQuantidade } from "../../utils/destino";
 import { formatDateLong, weekdayLabel } from "../../utils/format";
 import { tipoCaixaDaEntrada } from "../../utils/caixas";
@@ -95,6 +95,8 @@ function nomeDoDestino(destino: DestinoEntrada): string {
 function textoQuantidade(destino: DestinoEntrada): string {
   if (destinoEhSobra(destino)) {
     const qtd = (destino.boa ?? 0) + (destino.fraca ?? 0);
+    const classe = rotuloClasseSobra(destino.tipo);
+    if (classe) return `${qtd} ${classe}`;
     const fraca = (destino.fraca ?? 0) > 0 && !(destino.boa ?? 0);
     return `${qtd}${fraca ? " fraca" : ""}`;
   }

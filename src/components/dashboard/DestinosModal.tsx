@@ -16,6 +16,7 @@ import {
   patchQtd,
   patchTipo,
   qtdDestino,
+  rotulosSobra,
   tipoEhEstoque,
 } from "../../utils/classificacao";
 import { destinoPersistivel, resumoDestinos } from "../../utils/destino";
@@ -127,7 +128,9 @@ export function DestinosModal({ open, onClose, entrada, dataDestino, descricao, 
                           {linhaTravada ? (
                             <CampoTravado travado onLiberar={() => setPedirDestinos(true)}>
                               <p className="px-2 py-2 text-sm text-neutral-500">
-                                Destino já gravado · {ehSobra ? "Sobra" : destino.cliente || "sem cliente"} · {qtdDestino(destino) ?? 0}
+                                Destino já gravado ·{" "}
+                                {ehSobra ? "Sobra" : destino.cliente || "sem cliente"}{" "}
+                                · {qtdDestino(destino) ?? 0}
                               </p>
                             </CampoTravado>
                           ) : ehSobra ? (
@@ -157,10 +160,14 @@ export function DestinosModal({ open, onClose, entrada, dataDestino, descricao, 
                       <td className="p-1.5">
                         <Select
                           value={
-                            ehSobra
-                              ? destino.tipo?.trim() || "Estoque"
-                              : destino.tipo?.trim() ||
-                                (ehTomate(atual.mercadoria) ? "AAA" : "BOM")
+                            destino.tipo?.trim() === "Estoque Fraca"
+                              ? "FRACO"
+                              : destino.tipo?.trim() === "Estoque Grauda"
+                                ? "GRAUDO"
+                                : destino.tipo?.trim() === "Estoque Media"
+                                  ? "Media"
+                                  : destino.tipo?.trim() ||
+                                    (ehSobra ? "Estoque" : ehTomate(atual.mercadoria) ? "AAA" : "BOM")
                           }
                           onChange={(e) => {
                             const tipo = e.target.value;
@@ -168,7 +175,9 @@ export function DestinosModal({ open, onClose, entrada, dataDestino, descricao, 
                               ...patchTipo(tipo, destino),
                               data: dataDestino,
                             };
-                            if (tipoEhEstoque(tipo)) patch.cliente = "Estoque";
+                            const segueSobra =
+                              ehSobra && (tipo === "GRAUDO" || tipo === "FRACO" || tipo === "Media");
+                            if (tipoEhEstoque(tipo) || segueSobra) patch.cliente = "Estoque";
                             else if (tipoEhEstoque(destino.tipo) && destino.cliente.trim().toLowerCase() === "estoque") {
                               patch.cliente = "";
                             }
@@ -181,6 +190,7 @@ export function DestinosModal({ open, onClose, entrada, dataDestino, descricao, 
                               {opcao.label}
                             </option>
                           ))}
+                          {ehSobra && <option value="Media">Média</option>}
                         </Select>
                       </td>
                       <td className="p-1.5">
@@ -192,7 +202,7 @@ export function DestinosModal({ open, onClose, entrada, dataDestino, descricao, 
                           onChange={(e) =>
                             updateDestino(atual.id, destino.id, {
                               ...patchQtd(
-                                ehSobra ? "Estoque" : destino.tipo,
+                                ehSobra ? destino.tipo?.trim() || "Estoque" : destino.tipo,
                                 e.target.value === "" ? null : Number(e.target.value),
                               ),
                               data: dataDestino,
@@ -291,6 +301,7 @@ export function DestinosModal({ open, onClose, entrada, dataDestino, descricao, 
                 const estoque = destinos
                   .filter((d) => destinoEhSobra(d))
                   .reduce((soma, d) => soma + (qtdDestino(d) ?? 0), 0);
+                const classes = rotulosSobra(destinos);
                 const r = resumoDestinos(destinos.filter((d) => !destinoEhSobra(d)));
                 const total = r.total + estoque;
                 return (
@@ -298,7 +309,7 @@ export function DestinosModal({ open, onClose, entrada, dataDestino, descricao, 
                     {total}{" "}
                     <span className="font-normal text-neutral-400">
                       ({r.boa} bom · {r.fraca} fraco
-                      {estoque > 0 ? ` · ${estoque} sobra` : ""}
+                      {estoque > 0 ? ` · ${estoque} sobra${classes.length ? ` ${classes.join(", ")}` : ""}` : ""}
                       {r.perda > 0 ? ` · ${r.perda} perda` : ""})
                     </span>
                   </p>

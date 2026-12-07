@@ -1,7 +1,7 @@
 import type { DestinoEntrada } from "../types";
 import { abrevCliente } from "./abrev";
 import type { RelatorioCaixas } from "./caixas";
-import { abrevTipo, destinoEhSobra, qtdDestino, tipoEhFraco, tipoEhPerda } from "./classificacao";
+import { abrevTipo, destinoEhSobra, qtdDestino, rotuloClasseSobra, tipoEhFraco, tipoEhPerda } from "./classificacao";
 import {
   calcularSobra,
   partesFeitoFolha,
@@ -173,7 +173,8 @@ function chipsDestino(destinos: DestinoEntrada[]): string {
     const tipoAbrev = abrevTipo(tipo);
     if (ehEstoque) {
       if (qtd > 0) {
-        const fr = (destino.fraca ?? 0) > 0 && !(destino.boa ?? 0) ? " fr" : "";
+        const classe = rotuloClasseSobra(destino.tipo);
+        const fr = classe ? ` ${classe}` : (destino.fraca ?? 0) > 0 && !(destino.boa ?? 0) ? " fr" : "";
         chips.push(`<span class="chip sobra">${qtd} sobra${fr}</span>`);
       }
     } else if (ehPerda) {

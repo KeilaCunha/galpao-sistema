@@ -26,7 +26,41 @@ export function tipoEhPerda(tipo?: string): boolean {
 
 export function tipoEhEstoque(tipo?: string): boolean {
   const chave = semAcento(tipo ?? "");
-  return chave === "estoque" || chave === "sobra";
+  return chave === "estoque" || chave === "sobra" || chave.startsWith("estoque ");
+}
+
+/** Qualidade da sobra gravada no tipo: "Estoque Fraca", "Estoque Grauda" ou "Estoque Media". */
+export function classeDaSobra(tipo?: string): "" | "Fraca" | "Grauda" | "Media" {
+  if (!tipoEhEstoque(tipo)) return "";
+  const resto = semAcento(tipo ?? "").replace(/^estoque\s*/, "").trim();
+  if (resto.startsWith("frac")) return "Fraca";
+  if (resto.startsWith("graud")) return "Grauda";
+  if (resto.startsWith("medi")) return "Media";
+  return "";
+}
+
+export function rotuloClasseSobra(tipo?: string): string {
+  const classe = classeDaSobra(tipo);
+  if (classe === "Fraca") return "fraca";
+  if (classe === "Grauda") return "graúda";
+  if (classe === "Media") return "média";
+  return "";
+}
+
+export function tipoComClasseSobra(classe: string): string {
+  if (classe === "Fraca" || classe === "Grauda" || classe === "Media") return `Estoque ${classe}`;
+  return "Estoque";
+}
+
+/** Rótulos distintos das sobras já classificadas, na ordem em que aparecem. */
+export function rotulosSobra(destinos: { tipo?: string; cliente?: string }[]): string[] {
+  const vistos: string[] = [];
+  for (const destino of destinos) {
+    if (!destinoEhSobra(destino)) continue;
+    const rotulo = rotuloClasseSobra(destino.tipo);
+    if (rotulo && !vistos.includes(rotulo)) vistos.push(rotulo);
+  }
+  return vistos;
 }
 
 /** Sobra para o outro dia: tipo Estoque/Sobra ou cliente Estoque/Sobra. */
@@ -63,7 +97,7 @@ export function opcoesClassificacao(
 export function abrevTipo(tipo?: string): string {
   const chave = semAcento(tipo ?? "");
   if (chave === "bom" || chave === "graudo" || chave === "aaa") return "";
-  if (chave === "estoque") return "";
+  if (chave === "estoque" || chave.startsWith("estoque ")) return "";
   if (chave === "fraco") return "FR";
   if (chave === "saladao") return "SAL";
   if (chave === "verde") return "VD";
@@ -83,7 +117,10 @@ export function patchQtd(
 ): Pick<DestinoEntrada, "boa" | "fraca" | "perda"> {
   if (tipoEhPerda(tipo)) return { boa: null, fraca: null, perda: qtd };
   if (tipoEhFraco(tipo)) return { boa: null, fraca: qtd, perda: null };
-  if (tipoEhEstoque(tipo)) return { boa: qtd, fraca: null, perda: null };
+  if (tipoEhEstoque(tipo)) {
+    if (classeDaSobra(tipo) === "Fraca") return { boa: null, fraca: qtd, perda: null };
+    return { boa: qtd, fraca: null, perda: null };
+  }
   return { boa: qtd, fraca: null, perda: null };
 }
 
