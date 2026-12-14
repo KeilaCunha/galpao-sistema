@@ -110,12 +110,26 @@ export interface EntradaLancamento {
   preco: number | null;
   /** Preço da caixa fraca */
   precoFraco?: number | null;
+  /** Preço da caixa AA do tomate */
+  precoAa?: number | null;
+  /** Preço da caixa A do tomate */
+  precoA?: number | null;
+  /** Preço da caixa perdida */
+  precoPerda?: number | null;
+  /** Fornecedor desta linha já foi pago. Só o administrador marca. */
+  pago?: boolean;
   /** Caixas a mais quando a carga rendeu além do informado */
   rendimentoExtra?: number;
   /** Ajuste manual da qtd feita (boa) — só administrador */
   feitaBoa?: number | null;
+  /** Ajuste manual da qtd feita AA do tomate. Vazio = fica a quantidade dos destinos. */
+  feitaAa?: number | null;
+  /** Ajuste manual da qtd feita A do tomate. Vazio = fica a quantidade dos destinos. */
+  feitaA?: number | null;
   /** Ajuste manual da qtd feita (fraca) — só administrador */
   feitaFraca?: number | null;
+  /** Ajuste manual da qtd perdida. Vazio = fica a quantidade dos destinos. */
+  feitaPerda?: number | null;
   /** Recado curto desta carga — não altera quantidade nem preço */
   observacao?: string;
   /** Tipo da caixa desta carga. Padrão: Plástica. */
@@ -189,10 +203,18 @@ export interface LinhaPlanilha {
   mercadoria: string;
   preco: number | null;
   precoFraco?: number | null;
+  precoAa?: number | null;
+  precoA?: number | null;
+  precoPerda?: number | null;
+  /** Fornecedor desta linha já foi pago. Só o administrador vê a cor. */
+  pago?: boolean;
   destinos: DestinoEntrada[];
   rendimentoExtra?: number;
   feitaBoa?: number | null;
+  feitaAa?: number | null;
+  feitaA?: number | null;
   feitaFraca?: number | null;
+  feitaPerda?: number | null;
   observacao?: string;
   /** Tipo da caixa desta carga. Padrão: Plástica. */
   tipoCaixa?: string;

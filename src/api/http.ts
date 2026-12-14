@@ -78,7 +78,11 @@ async function pedir<T>(caminho: string, init?: RequestInit): Promise<T> {
     ...(init?.headers as Record<string, string> | undefined),
   };
   if (tokenMemoria) headers.Authorization = `Bearer ${tokenMemoria}`;
-  const resposta = await fetch(`${base}/api${caminho}`, { ...init, headers });
+  const resposta = await fetch(`${base}/api${caminho}`, {
+    ...init,
+    cache: init?.cache ?? "no-store",
+    headers,
+  });
   if (resposta.status === 401 && !caminho.startsWith("/auth/") && caminho !== "/health") {
     definirToken("");
     aoExpirar?.();
@@ -107,7 +111,7 @@ export async function checarBanco(): Promise<boolean> {
 }
 
 export const api = {
-  get: <T>(caminho: string) => pedir<T>(caminho),
+  get: <T>(caminho: string, init?: RequestInit) => pedir<T>(caminho, init),
   post: <T>(caminho: string, body?: unknown) =>
     pedir<T>(caminho, { method: "POST", body: body == null ? undefined : JSON.stringify(body) }),
   put: <T>(caminho: string, body: unknown) =>

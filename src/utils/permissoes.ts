@@ -191,7 +191,9 @@ export function campoJaLancado(entrada: EntradaLancamento | undefined, campo: Ca
   if (campo === "qtd") return (entrada.qtd ?? 0) > 0;
   if (campo === "produtor") return Boolean(entrada.produtor?.trim());
   if (campo === "mercadoria") return Boolean(entrada.mercadoria?.trim());
-  if (campo === "preco") return (entrada.preco != null && entrada.preco > 0) || (entrada.precoFraco != null && entrada.precoFraco > 0);
+  if (campo === "preco") {
+    return (entrada.preco != null && entrada.preco > 0) || (entrada.precoFraco != null && entrada.precoFraco > 0) || (entrada.precoAa != null && entrada.precoAa > 0) || (entrada.precoA != null && entrada.precoA > 0) || (entrada.precoPerda != null && entrada.precoPerda > 0);
+  }
   if (campo === "destinos") return (entrada.destinos ?? []).some((destino) => destinoTemDado(destino));
   return false;
 }

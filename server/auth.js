@@ -306,7 +306,7 @@ export function campoLancado(entrada, campo) {
   if (campo === "produtor") return Boolean(String(entrada.produtor ?? "").trim());
   if (campo === "mercadoria") return Boolean(String(entrada.mercadoria ?? "").trim());
   if (campo === "preco") {
-    return (Number(entrada.preco) > 0) || (Number(entrada.precoFraco) > 0);
+    return (Number(entrada.preco) > 0) || (Number(entrada.precoFraco) > 0) || (Number(entrada.precoAa) > 0) || (Number(entrada.precoA) > 0) || (Number(entrada.precoPerda) > 0);
   }
   if (campo === "destinos") {
     return Array.isArray(entrada.destinos) && entrada.destinos.length > 0;
@@ -319,7 +319,7 @@ export function valorCampo(entrada, campo) {
   if (campo === "produtor") return String(entrada?.produtor ?? "").trim();
   if (campo === "mercadoria") return String(entrada?.mercadoria ?? "").trim();
   if (campo === "preco") {
-    return { preco: entrada?.preco ?? null, precoFraco: entrada?.precoFraco ?? null };
+    return { preco: entrada?.preco ?? null, precoFraco: entrada?.precoFraco ?? null, precoAa: entrada?.precoAa ?? null, precoA: entrada?.precoA ?? null, precoPerda: entrada?.precoPerda ?? null };
   }
   if (campo === "destinos") {
     return (entrada?.destinos ?? []).map((d) => ({

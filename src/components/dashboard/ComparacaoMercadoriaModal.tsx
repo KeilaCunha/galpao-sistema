@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import type { EntradaLancamento, PedidoCliente } from "../../types";
 import { montarComparacaoMercadoria, type LinhaComparacaoMercadoria } from "../../utils/pedido";
 import { imprimirComparacaoMercadoria } from "../../utils/relatorioPdf";
+import { usePlanilha } from "../../context/PlanilhaContext";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 
@@ -22,6 +23,8 @@ export function ComparacaoMercadoriaModal({
   onClose,
 }: ComparacaoMercadoriaModalProps) {
   const [busca, setBusca] = useState("");
+  const [gerando, setGerando] = useState(false);
+  const { atualizarAgora } = usePlanilha();
   const linhas = useMemo(
     () => (open ? montarComparacaoMercadoria(entradas, pedidos, data) : []),
     [open, entradas, pedidos, data],
@@ -74,8 +77,23 @@ export function ComparacaoMercadoriaModal({
             </label>
             <Button
               icon={<FileDown size={16} />}
-              disabled={filtradas.length === 0}
-              onClick={() => imprimirComparacaoMercadoria(filtradas, data)}
+              disabled={filtradas.length === 0 || gerando}
+              onClick={() => {
+                void (async () => {
+                  if (gerando) return;
+                  setGerando(true);
+                  try {
+                    const fresco = await atualizarAgora();
+                    const linhas = montarComparacaoMercadoria(fresco.entradas, fresco.pedidos, data);
+                    const termo = busca.trim();
+                    const lista = termo ? linhas.filter((linha) => incluiBusca(linha.mercadoria, termo)) : linhas;
+                    if (lista.length === 0) return;
+                    imprimirComparacaoMercadoria(lista, data);
+                  } finally {
+                    setGerando(false);
+                  }
+                })();
+              }}
             >
               Gerar PDF
             </Button>

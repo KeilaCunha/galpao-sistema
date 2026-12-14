@@ -1,7 +1,7 @@
 import type { DestinoEntrada, EntradaLancamento } from "../types";
 import { dataDoDestino, destinosDa, entradaValida, sobrasPorDia } from "./alocacao";
-import { destinoEhSobra, qtdDestino, tipoEhFraco, tipoEhPerda } from "./classificacao";
-import { destinoTemQuantidade } from "./destino";
+import { destinoEhSobra, ehTomate, qtdDestino, resumoFeitaTomate, tipoEhFraco, tipoEhPerda } from "./classificacao";
+import { classesFeitaTomate, destinoTemQuantidade } from "./destino";
 import { datasNoIntervalo } from "./periodo";
 
 export interface DiaOperacao {
@@ -49,13 +49,19 @@ export interface LinhaFornecedor {
   perda: number;
   preco: number | null;
   precoFraco: number | null;
+  precoAa: number | null;
+  precoA: number | null;
+  precoPerda: number | null;
   valor: number;
   destinos: DestinoEntrada[];
   destinosFeito: DestinoEntrada[];
   observacao?: string;
   rendimentoExtra?: number;
   feitaBoa?: number | null;
+  feitaAa?: number | null;
+  feitaA?: number | null;
   feitaFraca?: number | null;
+  feitaPerda?: number | null;
 }
 
 export function valorPagarFornecedor(
@@ -63,8 +69,19 @@ export function valorPagarFornecedor(
   fraca: number,
   precoBom: number | null | undefined,
   precoFraco: number | null | undefined,
+  perda = 0,
+  precoPerda: number | null | undefined = null,
+  aa = 0,
+  precoAa: number | null | undefined = null,
+  a = 0,
+  precoA: number | null | undefined = null,
 ): number {
-  return boa * (precoBom ?? 0) + fraca * (precoFraco ?? 0);
+  const qtdAa = Math.min(Math.max(0, aa), Math.max(0, boa));
+  const qtdA = Math.min(Math.max(0, a), Math.max(0, boa - qtdAa));
+  const qtdBom = Math.max(0, boa - qtdAa - qtdA);
+  const precoDaAa = precoAa != null ? precoAa : precoBom;
+  const precoDaA = precoA != null ? precoA : precoBom;
+  return qtdBom * (precoBom ?? 0) + qtdAa * (precoDaAa ?? 0) + qtdA * (precoDaA ?? 0) + fraca * (precoFraco ?? 0) + perda * (precoPerda ?? 0);
 }
 
 export interface GrupoFornecedor {
@@ -92,6 +109,41 @@ function diaIso(valor: string): string {
 function noPeriodo(data: string, de: string, ate: string): boolean {
   const dia = diaIso(data);
   return dia >= diaIso(de) && dia <= diaIso(ate);
+}
+
+function classesPagasAparte(entrada: EntradaLancamento): { aa: number; a: number; boa: number | null; fraca: number | null } {
+  if (!ehTomate(entrada.mercadoria)) return { aa: 0, a: 0, boa: null, fraca: null };
+  const ajustouClasse = entrada.feitaBoa != null || entrada.feitaAa != null || entrada.feitaA != null || entrada.feitaFraca != null;
+  if (!ajustouClasse) {
+    const feita = resumoFeitaTomate(entrada.destinos ?? [], entrada.qtd);
+    return { aa: feita.aa, a: feita.a, boa: null, fraca: null };
+  }
+  const feita = classesFeitaTomate({
+    destinos: entrada.destinos ?? [],
+    qtd: entrada.qtd,
+    feitaBoa: entrada.feitaBoa,
+    feitaAa: entrada.feitaAa,
+    feitaA: entrada.feitaA,
+    feitaFraca: entrada.feitaFraca,
+    feitaPerda: entrada.feitaPerda,
+    rendimentoExtra: entrada.rendimentoExtra,
+  });
+  return { aa: feita.aa, a: feita.a, boa: feita.bom + feita.aa + feita.a, fraca: feita.fr };
+}
+
+function perdaDaFolha(entrada: EntradaLancamento, perdaDestino: number): number {
+  if (entrada.feitaPerda == null) return perdaDestino;
+  if (!ehTomate(entrada.mercadoria)) return entrada.feitaPerda;
+  return classesFeitaTomate({
+    destinos: entrada.destinos ?? [],
+    qtd: entrada.qtd,
+    feitaBoa: entrada.feitaBoa,
+    feitaAa: entrada.feitaAa,
+    feitaA: entrada.feitaA,
+    feitaFraca: entrada.feitaFraca,
+    feitaPerda: entrada.feitaPerda,
+    rendimentoExtra: entrada.rendimentoExtra,
+  }).perda;
 }
 
 function destinosDaFolhaCarga(entrada: EntradaLancamento): DestinoEntrada[] {
@@ -214,6 +266,11 @@ export function montarRelatorioFornecedor(
     const resultado = resultadoCarga(entrada);
     const preco = entrada.preco;
     const precoFraco = entrada.precoFraco ?? null;
+    const precoAa = entrada.precoAa ?? null;
+    const precoA = entrada.precoA ?? null;
+    const precoPerda = entrada.precoPerda ?? null;
+    const classes = classesPagasAparte(entrada);
+    const perda = perdaDaFolha(entrada, resultado.perda);
     const linha: LinhaFornecedor = {
       id: entrada.id,
       data: entrada.data,
@@ -221,16 +278,22 @@ export function montarRelatorioFornecedor(
       veio: entrada.qtd,
       boa: resultado.boa,
       fraca: resultado.fraca,
-      perda: resultado.perda,
+      perda,
       preco,
       precoFraco,
-      valor: valorPagarFornecedor(resultado.boa, resultado.fraca, preco, precoFraco),
+      precoAa,
+      precoA,
+      precoPerda,
+      valor: valorPagarFornecedor(classes.boa ?? resultado.boa, classes.fraca ?? resultado.fraca, preco, precoFraco, perda, precoPerda, classes.aa, precoAa, classes.a, precoA),
       destinos: destinosDaFolhaCarga(entrada),
       destinosFeito: destinosDa(entrada),
       observacao: entrada.observacao?.trim() || undefined,
       rendimentoExtra: entrada.rendimentoExtra,
       feitaBoa: entrada.feitaBoa,
+      feitaAa: entrada.feitaAa,
+      feitaA: entrada.feitaA,
       feitaFraca: entrada.feitaFraca,
+      feitaPerda: entrada.feitaPerda,
     };
     const grupo = grupos.get(produtor) ?? {
       produtor,

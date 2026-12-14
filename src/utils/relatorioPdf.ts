@@ -4,6 +4,7 @@ import type { RelatorioCaixas } from "./caixas";
 import { abrevTipo, destinoEhSobra, qtdDestino, rotuloClasseSobra, tipoEhFraco, tipoEhPerda } from "./classificacao";
 import {
   calcularSobra,
+  destinosVisiveis,
   partesFeitoFolha,
   partesFeitoTotais,
   resumoQtdFeita,
@@ -213,7 +214,10 @@ function htmlFeitoFolha(linha: LinhaFornecedor): string {
     destinos: linha.destinosFeito,
     qtd: linha.veio,
     feitaBoa: linha.feitaBoa,
+    feitaAa: linha.feitaAa,
+    feitaA: linha.feitaA,
     feitaFraca: linha.feitaFraca,
+    feitaPerda: linha.feitaPerda,
     rendimentoExtra: linha.rendimentoExtra,
   };
   const partes = partesFeitoFolha(args);
@@ -240,8 +244,8 @@ export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
             <td class="mercadoria">${esc(formatDate(linha.data))} · ${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
             <td class="veio">${linha.veio}</td>
             <td class="feito">${htmlFeitoFolha(linha)}</td>
-            <td class="preco">${esc(formatParPreco(linha.preco, linha.precoFraco))}</td>
-            <td class="destino">${chipsDestino(linha.destinos)}</td>
+            <td class="preco">${esc(formatParPreco(linha.preco, linha.precoFraco, linha.precoPerda, linha.precoAa, linha.precoA))}</td>
+            <td class="destino">${chipsDestino(destinosVisiveis(linha.destinos, linha.feitaPerda))}</td>
           </tr>`,
         )
         .join("");

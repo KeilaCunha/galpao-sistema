@@ -11,13 +11,16 @@ import type { CampoTrava } from "../../utils/permissoes";
 import { campoTravado } from "../../utils/permissoes";
 import {
   calcularSobra,
+  destinosVisiveis,
   partesFeitoFolha,
   partesFeitoTotais,
+  qtdsPrecoDaFeita,
   resumoQtdFeita,
   statusQtdFeita,
   type ParteFeitoFolha,
 } from "../../utils/destino";
 import { formatDate, formatPreco, parsePreco, toISODate } from "../../utils/format";
+import { aoTeclarPreco } from "../../utils/precoTecla";
 import { montarRelatorioFornecedor, montarRelatorioOperacao, montarRelatorioSobra, type LinhaFornecedor } from "../../utils/relatorio";
 import { imprimirRelatorioFornecedor, imprimirRelatorioOperacao, imprimirRelatorioSobra } from "../../utils/relatorioPdf";
 import { Autocomplete } from "../ui/Autocomplete";
@@ -28,10 +31,11 @@ import { DestinoChips } from "./DestinoChips";
 type TipoRelatorio = "operacao" | "fornecedor" | "sobra";
 
 export function RelatoriosPainel({ dia }: { dia: string }) {
-  const { entradas, usandoBanco } = usePlanilha();
+  const { entradas, usandoBanco, atualizarAgora } = usePlanilha();
   const { fornecedores, produtos, clientes } = useData();
   const { showSuccess, showError } = useToast();
   const [baixando, setBaixando] = useState(false);
+  const [gerando, setGerando] = useState(false);
   const [tipo, setTipo] = useState<TipoRelatorio>("operacao");
   const [de, setDe] = useState(dia);
   const [ate, setAte] = useState(dia);
@@ -120,13 +124,27 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
 
           <Button
             icon={<FileDown size={16} />}
-            onClick={() =>
-              tipo === "operacao"
-                ? imprimirRelatorioOperacao(operacao)
-                : tipo === "fornecedor"
-                  ? imprimirRelatorioFornecedor(fornecedor)
-                  : imprimirRelatorioSobra(sobra)
-            }
+            disabled={gerando}
+            onClick={() => {
+              void (async () => {
+                if (gerando) return;
+                setGerando(true);
+                try {
+                  const fresco = await atualizarAgora();
+                  const alvo = fornecedorSel.toLowerCase();
+                  const lista = !fornecedorSel
+                    ? fresco.entradas
+                    : fresco.entradas.filter(
+                        (entrada) => (entrada.produtor.trim() || "Sem fornecedor").toLowerCase() === alvo,
+                      );
+                  if (tipo === "operacao") imprimirRelatorioOperacao(montarRelatorioOperacao(lista, inicio, fim));
+                  else if (tipo === "fornecedor") imprimirRelatorioFornecedor(montarRelatorioFornecedor(lista, inicio, fim));
+                  else imprimirRelatorioSobra(montarRelatorioSobra(lista, ate, fornecedorSel || undefined));
+                } finally {
+                  setGerando(false);
+                }
+              })();
+            }}
           >
             Gerar PDF
           </Button>
@@ -353,6 +371,7 @@ function PreviewFornecedor({
               <tbody>
                 {grupo.linhas.map((linha, i) => {
                   const mudaData = i > 0 && grupo.linhas[i - 1].data !== linha.data;
+                  const destinosChip = destinosVisiveis(linha.destinos, linha.feitaPerda);
                   return (
                   <Fragment key={linha.id}>
                   {mudaData && (
@@ -378,20 +397,35 @@ function PreviewFornecedor({
                         travado={precoTravado(linha.id)}
                         onLiberar={() => setPedido({ id: linha.id, campos: ["preco"] })}
                       >
-                        <div className="flex flex-nowrap items-center gap-1">
-                          <CampoPreco value={linha.preco} onChange={(preco) => updateEntrada(linha.id, { preco })} />
-                          <CampoPreco
-                            value={linha.precoFraco}
-                            onChange={(precoFraco) => updateEntrada(linha.id, { precoFraco })}
-                            fraco
-                          />
-                        </div>
+                        <PrecosDaFeita
+                          {...qtdsPrecoDaFeita({
+                            mercadoria: linha.mercadoria,
+                            destinos: linha.destinosFeito,
+                            qtd: linha.veio,
+                            feitaBoa: linha.feitaBoa,
+                            feitaAa: linha.feitaAa,
+                            feitaA: linha.feitaA,
+                            feitaFraca: linha.feitaFraca,
+                            feitaPerda: linha.feitaPerda,
+                            rendimentoExtra: linha.rendimentoExtra,
+                          })}
+                          preco={linha.preco}
+                          precoAa={linha.precoAa}
+                          precoA={linha.precoA}
+                          precoFraco={linha.precoFraco}
+                          precoPerda={linha.precoPerda}
+                          onPreco={(preco) => updateEntrada(linha.id, { preco })}
+                          onPrecoAa={(precoAa) => updateEntrada(linha.id, { precoAa })}
+                          onPrecoA={(precoA) => updateEntrada(linha.id, { precoA })}
+                          onPrecoFraco={(precoFraco) => updateEntrada(linha.id, { precoFraco })}
+                          onPrecoPerda={(precoPerda) => updateEntrada(linha.id, { precoPerda })}
+                        />
                       </CampoTravado>
                     </td>
                     <td className="border-l border-neutral-300 px-3 py-2.5">
-                      {linha.destinos.length > 0 ? (
+                      {destinosChip.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
-                          <DestinoChips destinos={linha.destinos} />
+                          <DestinoChips destinos={destinosChip} />
                         </div>
                       ) : (
                         <span className="text-neutral-400">—</span>
@@ -428,14 +462,72 @@ function PreviewFornecedor({
   );
 }
 
+function precoJaLancado(valor: number | null | undefined) {
+  return valor != null && Number.isFinite(valor);
+}
+
+type MarcaPreco = "aa" | "a" | "fr" | "pd";
+
+function PrecosDaFeita({
+  boa,
+  aa,
+  a,
+  fraca,
+  perda,
+  preco,
+  precoAa,
+  precoA,
+  precoFraco,
+  precoPerda,
+  onPreco,
+  onPrecoAa,
+  onPrecoA,
+  onPrecoFraco,
+  onPrecoPerda,
+}: {
+  boa: number;
+  aa: number;
+  a: number;
+  fraca: number;
+  perda: number;
+  preco: number | null | undefined;
+  precoAa: number | null | undefined;
+  precoA: number | null | undefined;
+  precoFraco: number | null | undefined;
+  precoPerda: number | null | undefined;
+  onPreco: (valor: number | null) => void;
+  onPrecoAa: (valor: number | null) => void;
+  onPrecoA: (valor: number | null) => void;
+  onPrecoFraco: (valor: number | null) => void;
+  onPrecoPerda: (valor: number | null) => void;
+}) {
+  const mostraBom = boa > 0 || precoJaLancado(preco);
+  const mostraAa = aa > 0 || precoJaLancado(precoAa);
+  const mostraA = a > 0 || precoJaLancado(precoA);
+  const mostraFraco = fraca > 0 || precoJaLancado(precoFraco);
+  const mostraPerda = perda > 0 || precoJaLancado(precoPerda);
+  if (!mostraBom && !mostraAa && !mostraA && !mostraFraco && !mostraPerda) {
+    return <span className="text-neutral-300">—</span>;
+  }
+  return (
+    <div className="flex flex-nowrap items-center gap-1">
+      {mostraBom && <CampoPreco value={preco} onChange={onPreco} />}
+      {mostraAa && <CampoPreco value={precoAa} onChange={onPrecoAa} marca="aa" />}
+      {mostraA && <CampoPreco value={precoA} onChange={onPrecoA} marca="a" />}
+      {mostraFraco && <CampoPreco value={precoFraco} onChange={onPrecoFraco} marca="fr" />}
+      {mostraPerda && <CampoPreco value={precoPerda} onChange={onPrecoPerda} marca="pd" />}
+    </div>
+  );
+}
+
 function CampoPreco({
   value,
   onChange,
-  fraco,
+  marca,
 }: {
   value: number | null | undefined;
   onChange: (valor: number | null) => void;
-  fraco?: boolean;
+  marca?: MarcaPreco;
 }) {
   const [texto, setTexto] = useState(() => formatPreco(value));
   const [focado, setFocado] = useState(false);
@@ -444,16 +536,21 @@ function CampoPreco({
     if (!focado) setTexto(formatPreco(value));
   }, [value, focado]);
 
+  const tom =
+    marca === "pd" ? "text-danger-600" : marca === "fr" ? "text-warning-700" : marca === "aa" ? "text-brand-700" : marca === "a" ? "text-success-700" : "text-neutral-700";
+  const tomMarca =
+    marca === "pd" ? "text-danger-600" : marca === "fr" ? "text-warning-600" : marca === "aa" ? "text-brand-700" : marca === "a" ? "text-success-700" : "text-neutral-500";
+  const rotulo = marca === "pd" ? "Preço da perda" : marca === "fr" ? "Preço fraco" : marca === "aa" ? "Preço AA" : marca === "a" ? "Preço A" : "Preço bom";
+
   return (
     <label
-      className={`inline-flex h-8 shrink-0 flex-nowrap items-center gap-0.5 rounded-md px-1 focus-within:bg-brand-50/70 focus-within:ring-2 focus-within:ring-brand-300 ${
-        fraco ? "text-warning-700" : "text-neutral-700"
-      }`}
+      className={`inline-flex h-8 shrink-0 flex-nowrap items-center gap-0.5 rounded-md px-1 focus-within:bg-brand-50/70 focus-within:ring-2 focus-within:ring-brand-300 ${tom}`}
     >
-      <span className={`shrink-0 text-[11px] font-semibold ${fraco ? "text-warning-600" : "text-neutral-500"}`}>R$</span>
+      <span className={`shrink-0 text-[11px] font-semibold ${tomMarca}`}>R$</span>
       <input
+        data-nav-preco=""
         inputMode="decimal"
-        aria-label={fraco ? "Preço fraco" : "Preço"}
+        aria-label={rotulo}
         className="h-full w-[3.25rem] shrink-0 bg-transparent px-0.5 text-sm tabular-nums outline-none placeholder:text-neutral-300"
         value={texto}
         onChange={(e) => {
@@ -466,6 +563,7 @@ function CampoPreco({
           const parsed = parsePreco(valor);
           if (parsed != null) onChange(parsed);
         }}
+        onKeyDown={aoTeclarPreco}
         onFocus={() => setFocado(true)}
         onBlur={() => {
           setFocado(false);
@@ -473,7 +571,7 @@ function CampoPreco({
         }}
         placeholder="0,00"
       />
-      {fraco ? <span className="shrink-0 text-[10px] font-extrabold uppercase leading-none text-warning-600">fr</span> : null}
+      {marca ? <span className={`shrink-0 text-[10px] font-extrabold uppercase leading-none ${tomMarca}`}>{marca}</span> : null}
     </label>
   );
 }
@@ -584,7 +682,10 @@ function FeitoFolha({ linha }: { linha: LinhaFornecedor }) {
     destinos: linha.destinosFeito,
     qtd: linha.veio,
     feitaBoa: linha.feitaBoa,
+    feitaAa: linha.feitaAa,
+    feitaA: linha.feitaA,
     feitaFraca: linha.feitaFraca,
+    feitaPerda: linha.feitaPerda,
     rendimentoExtra: linha.rendimentoExtra,
   };
   const partes = partesFeitoFolha(args);

@@ -1,6 +1,15 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, apiRemota, checarBanco, consumirLiberacao, ErroApi, putAoSair, tokenLiberacao } from "../api/http";
-import { idsPendentes, invalidarSyncEmCurso, limparPendente, marcarPendente, ouvirSync, registrarVersao } from "../api/sync";
+import {
+  idsPendentes,
+  invalidarSyncEmCurso,
+  limparPendente,
+  marcarPendente,
+  ouvirSync,
+  registrarVersao,
+  sincronizarAgora,
+  type PacoteSync,
+} from "../api/sync";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 import type {
@@ -78,6 +87,7 @@ interface PlanilhaContextValue {
   ) => void;
   resumo: (data: string) => ReturnType<typeof resumoDoDia>;
   sobras: (data?: string) => ReturnType<typeof sobrasPorDia>;
+  atualizarAgora: () => Promise<{ entradas: EntradaLancamento[]; pedidos: PedidoCliente[] }>;
 }
 
 const LINHAS_PADRAO = 12;
@@ -141,7 +151,10 @@ function anotacaoDiverge(local: EntradaLancamento, remota: EntradaLancamento): b
   return (
     (local.observacao ?? "").trim() !== (remota.observacao ?? "").trim() ||
     (local.feitaBoa ?? null) !== (remota.feitaBoa ?? null) ||
+    (local.feitaAa ?? null) !== (remota.feitaAa ?? null) ||
+    (local.feitaA ?? null) !== (remota.feitaA ?? null) ||
     (local.feitaFraca ?? null) !== (remota.feitaFraca ?? null) ||
+    (local.feitaPerda ?? null) !== (remota.feitaPerda ?? null) ||
     (local.tipoCaixa ?? "").trim() !== (remota.tipoCaixa ?? "").trim()
   );
 }
@@ -188,6 +201,9 @@ function criarEntradasVazias(data: string, quantidade: number): EntradaLancament
     qtd: 0,
     preco: null,
     precoFraco: null,
+    precoAa: null,
+    precoA: null,
+    precoPerda: null,
     destinos: [],
   }));
 }
@@ -215,9 +231,16 @@ function entradaPersistivel(entrada: EntradaLancamento): boolean {
       entrada.qtd > 0 ||
       (entrada.preco != null && entrada.preco > 0) ||
       (entrada.precoFraco != null && entrada.precoFraco > 0) ||
+      (entrada.precoAa != null && entrada.precoAa > 0) ||
+      (entrada.precoA != null && entrada.precoA > 0) ||
+      (entrada.precoPerda != null && entrada.precoPerda > 0) ||
+      entrada.pago ||
       entrada.observacao?.trim() ||
       entrada.feitaBoa != null ||
+      entrada.feitaAa != null ||
+      entrada.feitaA != null ||
       entrada.feitaFraca != null ||
+      entrada.feitaPerda != null ||
       (entrada.destinos ?? []).some(destinoEnviavel),
   );
 }
@@ -247,26 +270,9 @@ function completarLinhasVazias(
 }
 
 function mesclarDestinos(local: DestinoEntrada[], remoto: DestinoEntrada[]): DestinoEntrada[] {
-  const remotoPorId = new Map(remoto.map((destino) => [destino.id, destino]));
-  const vistos = new Set<string>();
-  const resultado: DestinoEntrada[] = [];
-
-  for (const destino of local) {
-    const remota = remotoPorId.get(destino.id);
-    if (remota) {
-      resultado.push(remota);
-      vistos.add(destino.id);
-      continue;
-    }
-    resultado.push(destino);
-    vistos.add(destino.id);
-  }
-
-  for (const destino of remoto) {
-    if (!vistos.has(destino.id)) resultado.push(destino);
-  }
-
-  return resultado;
+  const idsRemotos = new Set(remoto.map((destino) => destino.id));
+  const rascunhos = local.filter((destino) => !idsRemotos.has(destino.id) && !destinoPersistivel(destino));
+  return [...remoto, ...rascunhos];
 }
 
 function mesmaEntrada(a: EntradaLancamento, b: EntradaLancamento): boolean {
@@ -278,9 +284,16 @@ function mesmaEntrada(a: EntradaLancamento, b: EntradaLancamento): boolean {
     a.qtd === b.qtd &&
     a.preco === b.preco &&
     a.precoFraco === b.precoFraco &&
+    (a.precoAa ?? null) === (b.precoAa ?? null) &&
+    (a.precoA ?? null) === (b.precoA ?? null) &&
+    (a.precoPerda ?? null) === (b.precoPerda ?? null) &&
+    Boolean(a.pago) === Boolean(b.pago) &&
     a.rendimentoExtra === b.rendimentoExtra &&
     (a.feitaBoa ?? null) === (b.feitaBoa ?? null) &&
+    (a.feitaAa ?? null) === (b.feitaAa ?? null) &&
+    (a.feitaA ?? null) === (b.feitaA ?? null) &&
     (a.feitaFraca ?? null) === (b.feitaFraca ?? null) &&
+    (a.feitaPerda ?? null) === (b.feitaPerda ?? null) &&
     (a.observacao ?? "") === (b.observacao ?? "") &&
     tipoCaixaDaEntrada(a) === tipoCaixaDaEntrada(b) &&
     JSON.stringify(a.destinos ?? []) === JSON.stringify(b.destinos ?? [])
@@ -336,31 +349,43 @@ function tipoCaixaGuardado(
   return daTela || undefined;
 }
 
-type FeitaGuardada = { boa: number | null; fraca: number | null };
+type FeitaGuardada = { boa: number | null; fraca: number | null; aa?: number | null; a?: number | null; perda?: number | null };
 
 const feitasInformadas = new Set<string>();
 
-function lembrarFeita(id: string, boa: number | null | undefined, fraca: number | null | undefined) {
+function lembrarFeita(
+  id: string,
+  boa: number | null | undefined,
+  fraca: number | null | undefined,
+  aa: number | null | undefined,
+  a: number | null | undefined,
+  perda: number | null | undefined,
+) {
   const mapa = loadFromStorage<Record<string, FeitaGuardada>>("entrada-feita-v1", {});
-  if (boa == null && fraca == null) delete mapa[id];
-  else mapa[id] = { boa: boa ?? null, fraca: fraca ?? null };
+  if (boa == null && fraca == null && aa == null && a == null && perda == null) delete mapa[id];
+  else mapa[id] = { boa: boa ?? null, fraca: fraca ?? null, aa: aa ?? null, a: a ?? null, perda: perda ?? null };
   saveToStorage("entrada-feita-v1", mapa);
+}
+
+function pagoDaEntrada(local: EntradaLancamento, remota?: EntradaLancamento): boolean {
+  if (remota && "pago" in remota) return Boolean(remota.pago);
+  return Boolean(local.pago);
 }
 
 function feitaDaEntrada(
   local: EntradaLancamento,
   remota?: EntradaLancamento,
   guardadas?: Record<string, FeitaGuardada>,
-): { feitaBoa?: number | null; feitaFraca?: number | null } {
-  if (remota?.feitaBoa != null || remota?.feitaFraca != null) {
-    return { feitaBoa: remota.feitaBoa ?? null, feitaFraca: remota.feitaFraca ?? null };
-  }
+): { feitaBoa?: number | null; feitaFraca?: number | null; feitaAa?: number | null; feitaA?: number | null; feitaPerda?: number | null } {
   const lembrada = guardadas?.[local.id];
-  if (lembrada) return { feitaBoa: lembrada.boa, feitaFraca: lembrada.fraca };
-  if (local.feitaBoa != null || local.feitaFraca != null) {
-    return { feitaBoa: local.feitaBoa, feitaFraca: local.feitaFraca };
-  }
-  return {};
+  const boaFracaNoBanco = remota?.feitaBoa != null || remota?.feitaFraca != null;
+  const feitaBoa = boaFracaNoBanco ? (remota?.feitaBoa ?? null) : lembrada ? lembrada.boa : (local.feitaBoa ?? null);
+  const feitaFraca = boaFracaNoBanco ? (remota?.feitaFraca ?? null) : lembrada ? lembrada.fraca : (local.feitaFraca ?? null);
+  const feitaAa = remota && "feitaAa" in remota ? (remota.feitaAa ?? null) : (lembrada?.aa ?? local.feitaAa ?? null);
+  const feitaA = remota && "feitaA" in remota ? (remota.feitaA ?? null) : (lembrada?.a ?? local.feitaA ?? null);
+  const feitaPerda = remota && "feitaPerda" in remota ? (remota.feitaPerda ?? null) : (lembrada?.perda ?? local.feitaPerda ?? null);
+  if (feitaBoa == null && feitaFraca == null && feitaAa == null && feitaA == null && feitaPerda == null) return {};
+  return { feitaBoa, feitaFraca, feitaAa, feitaA, feitaPerda };
 }
 
 function mesclarEntradas(
@@ -379,7 +404,8 @@ function mesclarEntradas(
     if (pendentes.has(entrada.id)) {
       const remota = remotoPorId.get(entrada.id);
       const salvandoFeita =
-        idsPendentes().has(entrada.id) && (entrada.feitaBoa != null || entrada.feitaFraca != null);
+        idsPendentes().has(entrada.id) &&
+        (entrada.feitaBoa != null || entrada.feitaFraca != null || entrada.feitaAa != null || entrada.feitaA != null || entrada.feitaPerda != null);
       resultado.push(
         remota && !salvandoFeita
           ? { ...entrada, ...feitaDaEntrada(entrada, remota, feitaGuardadas) }
@@ -392,6 +418,7 @@ function mesclarEntradas(
     if (remota) {
       resultado.push({
         ...remota,
+        pago: pagoDaEntrada(entrada, remota),
         observacao: obsDaEntrada(entrada, remota, obsGuardadas),
         tipoCaixa: tipoCaixaGuardado(entrada, remota, tipoGuardadas),
         destinos: mesclarDestinos(entrada.destinos ?? [], remota.destinos ?? []),
@@ -409,6 +436,7 @@ function mesclarEntradas(
     if (vistos.has(entrada.id) || pendentes.has(entrada.id)) continue;
     resultado.push({
       ...entrada,
+      pago: Boolean(entrada.pago),
       observacao: entrada.observacao?.trim() || obsGuardadas[entrada.id] || undefined,
       tipoCaixa: tipoCaixaGuardado(entrada, entrada, tipoGuardadas),
       ...feitaDaEntrada(entrada, entrada, feitaGuardadas),
@@ -546,27 +574,28 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  function aplicarPacote(pacote: PacoteSync) {
+    const prioridade = idsComPrioridadeLocal();
+    const idsBanco = new Set(pacote.entradas.map((entrada) => entrada.id));
+    for (const entrada of entradasRef.current) {
+      if (!idsBanco.has(entrada.id) && entradaPersistivel(entrada)) {
+        prioridade.add(entrada.id);
+        marcarSuja(entrada.id);
+      }
+    }
+    const mesclada = mesclarEntradas(entradasRef.current, pacote.entradas, prioridade);
+    entradasRef.current = mesclada;
+    setEntradas(mesclada);
+    const pedidosMesclados = mesclarPedidos(pedidosRef.current, pacote.pedidos ?? [], idsComPrioridadePedido());
+    pedidosRef.current = pedidosMesclados;
+    setPedidos(pedidosMesclados);
+    return { entradas: mesclada, pedidos: pedidosMesclados };
+  }
+
   useEffect(() => {
     if (!usandoBanco) return;
     return ouvirSync((pacote) => {
-      setEntradas((local) => {
-        const prioridade = idsComPrioridadeLocal();
-        const idsBanco = new Set(pacote.entradas.map((entrada) => entrada.id));
-        for (const entrada of local) {
-          if (!idsBanco.has(entrada.id) && entradaPersistivel(entrada)) {
-            prioridade.add(entrada.id);
-            marcarSuja(entrada.id);
-          }
-        }
-        const mesclada = mesclarEntradas(local, pacote.entradas, prioridade);
-        entradasRef.current = mesclada;
-        return mesclada;
-      });
-      setPedidos((local) => {
-        const proxima = mesclarPedidos(local, pacote.pedidos ?? [], idsComPrioridadePedido());
-        pedidosRef.current = proxima;
-        return proxima;
-      });
+      aplicarPacote(pacote);
       setGravadas((prev) => {
         const next = { ...prev };
         const pendentes = idsComPrioridadeLocal();
@@ -680,8 +709,11 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     timers.current.set(
       entrada.id,
       window.setTimeout(() => {
+        if (!aindaEhEsta()) {
+          if (!timers.current.has(entrada.id)) limparPendente(entrada.id);
+          return;
+        }
         timers.current.delete(entrada.id);
-        if (!aindaEhEsta()) return;
         const tela = entradasRef.current.find((item) => item.id === entrada.id);
         if (!tela) {
           limparPendente(entrada.id);
@@ -731,7 +763,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             }, 2000);
           })
           .finally(() => {
-            if (aindaEhEsta()) limparPendente(entrada.id);
+            if (aindaEhEsta() || !timers.current.has(entrada.id)) limparPendente(entrada.id);
           });
       }, 300),
     );
@@ -749,6 +781,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     timers.current.delete(id);
     versaoSalva.current.set(id, (versaoSalva.current.get(id) ?? 0) + 1);
     limparPedidoSujo(id);
+    limparPendente(id);
   }
 
   function agendarSalvarPedido(pedido: PedidoCliente) {
@@ -765,8 +798,11 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     timers.current.set(
       pedido.id,
       window.setTimeout(() => {
+        if (!aindaEhEsta()) {
+          if (!timers.current.has(pedido.id)) limparPendente(pedido.id);
+          return;
+        }
         timers.current.delete(pedido.id);
-        if (!aindaEhEsta()) return;
         const tela = pedidosRef.current.find((item) => item.id === pedido.id);
         if (!tela || !pedidoPersistivel(tela)) {
           limparPedidoSujo(pedido.id);
@@ -807,13 +843,18 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             }, 2000);
           })
           .finally(() => {
-            if (aindaEhEsta()) limparPendente(pedido.id);
+            if (aindaEhEsta() || !timers.current.has(pedido.id)) limparPendente(pedido.id);
           });
       }, 300),
     );
   }
 
   const saidas = useMemo(() => saidasDerivadas(entradas), [entradas]);
+
+  const atualizarAgora = useCallback(async () => {
+    if (bancoRef.current) await sincronizarAgora({ forcar: true });
+    return { entradas: entradasRef.current, pedidos: pedidosRef.current };
+  }, []);
 
   const value = useMemo<PlanilhaContextValue>(
     () => ({
@@ -837,13 +878,16 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       updateEntrada: (id, patch) => {
         if ("observacao" in patch) lembrarObservacao(id, patch.observacao);
         if ("tipoCaixa" in patch) lembrarTipoCaixa(id, patch.tipoCaixa);
-        if ("feitaBoa" in patch || "feitaFraca" in patch) {
+        if ("feitaBoa" in patch || "feitaFraca" in patch || "feitaAa" in patch || "feitaA" in patch || "feitaPerda" in patch) {
           feitasInformadas.add(id);
           const atual = entradasRef.current.find((entrada) => entrada.id === id);
           lembrarFeita(
             id,
             "feitaBoa" in patch ? patch.feitaBoa : atual?.feitaBoa,
             "feitaFraca" in patch ? patch.feitaFraca : atual?.feitaFraca,
+            "feitaAa" in patch ? patch.feitaAa : atual?.feitaAa,
+            "feitaA" in patch ? patch.feitaA : atual?.feitaA,
+            "feitaPerda" in patch ? patch.feitaPerda : atual?.feitaPerda,
           );
         }
         publicar(
@@ -858,7 +902,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         limparSuja(id);
         versaoSalva.current.set(id, (versaoSalva.current.get(id) ?? 0) + 1);
         lembrarObservacao(id, "");
-        lembrarFeita(id, null, null);
+        lembrarFeita(id, null, null, null, null, null);
         const snapshot = gravadasRef.current[id];
         const proxima = entradasRef.current.filter((entrada) => entrada.id !== id);
         entradasRef.current = proxima;
@@ -1118,8 +1162,9 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       },
       resumo: (data) => resumoDoDia(entradas, data),
       sobras: (data) => sobrasPorDia(entradas, data),
+      atualizarAgora,
     }),
-    [entradas, pedidos, previsoes, caixas, tiposCaixa, saidas, usandoBanco, statusBanco, gravadas],
+    [entradas, pedidos, previsoes, caixas, tiposCaixa, saidas, usandoBanco, statusBanco, gravadas, atualizarAgora],
   );
 
   return <PlanilhaContext.Provider value={value}>{children}</PlanilhaContext.Provider>;

@@ -322,9 +322,10 @@ export function saidasDerivadas(entradas: EntradaLancamento[]): SaidaLancamento[
 }
 
 function linhaComCarga(entrada: EntradaLancamento): boolean {
+  if (entrada.pago) return true;
   if (entrada.produtor.trim() || entrada.mercadoria.trim() || entrada.qtd > 0) return true;
-  if ((entrada.preco ?? 0) > 0 || (entrada.precoFraco ?? 0) > 0) return true;
-  if (entrada.observacao?.trim() || entrada.feitaBoa != null || entrada.feitaFraca != null) return true;
+  if ((entrada.preco ?? 0) > 0 || (entrada.precoFraco ?? 0) > 0 || (entrada.precoAa ?? 0) > 0 || (entrada.precoA ?? 0) > 0 || (entrada.precoPerda ?? 0) > 0) return true;
+  if (entrada.observacao?.trim() || entrada.feitaBoa != null || entrada.feitaAa != null || entrada.feitaA != null || entrada.feitaFraca != null || entrada.feitaPerda != null) return true;
   return (entrada.destinos ?? []).some(
     (destino) =>
       destino.cliente.trim() ||
@@ -350,10 +351,17 @@ export function montarLinhas(entradas: EntradaLancamento[], data: string): Linha
       mercadoria: entrada.mercadoria,
       preco: entrada.preco,
       precoFraco: entrada.precoFraco ?? null,
+      precoAa: entrada.precoAa ?? null,
+      precoA: entrada.precoA ?? null,
+      precoPerda: entrada.precoPerda ?? null,
+      pago: Boolean(entrada.pago),
       destinos: destinosDa(entrada),
       rendimentoExtra: entrada.rendimentoExtra,
       feitaBoa: entrada.feitaBoa,
+      feitaAa: entrada.feitaAa ?? null,
+      feitaA: entrada.feitaA ?? null,
       feitaFraca: entrada.feitaFraca,
+      feitaPerda: entrada.feitaPerda ?? null,
       observacao: entrada.observacao,
       tipoCaixa: entrada.tipoCaixa,
     }));

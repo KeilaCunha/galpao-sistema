@@ -134,10 +134,17 @@ function mapEntrada(row, destinos = []) {
     qtd: Number(row.qtd) || 0,
     preco: numero(row.preco),
     precoFraco: numero(row.preco_fraco),
+    precoAa: numero(row.preco_aa),
+    precoA: numero(row.preco_a),
+    precoPerda: numero(row.preco_perda),
+    pago: Boolean(row.pago),
     rendimentoExtra: numero(row.rendimento_extra) || undefined,
     observacao: String(row.observacao ?? "").trim(),
     feitaBoa: numero(row.feita_boa),
+    feitaAa: numero(row.feita_aa),
+    feitaA: numero(row.feita_a),
     feitaFraca: numero(row.feita_fraca),
+    feitaPerda: numero(row.feita_perda),
     tipoCaixa: String(row.tipo_caixa ?? "").trim(),
     destinos,
   };
@@ -168,7 +175,7 @@ function permissoesDoPedido(papel, body, atuais) {
 
 function entradasParaUsuario(usuario, entradas) {
   if (podeVerColuna(usuario, "preco")) return entradas;
-  return entradas.map((entrada) => ({ ...entrada, preco: null, precoFraco: null }));
+  return entradas.map((entrada) => ({ ...entrada, preco: null, precoFraco: null, precoAa: null, precoA: null, precoPerda: null, pago: false }));
 }
 
 async function exigirBanco(_req, res, next) {
@@ -445,11 +452,13 @@ app.get("/api/auditoria", ...autenticado, wrap(async (req, res) => {
 }));
 
 app.get("/api/versao", ...autenticado, wrap(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const meta = await query("SELECT versao FROM sync_meta WHERE id = 1");
   res.json({ versao: Number(meta.rows[0]?.versao ?? 0) });
 }));
 
 app.get("/api/sync", ...autenticado, wrap(async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   const [meta, entradas, fornecedores, produtos, clientes, pedidos] = await Promise.all([
     query("SELECT versao FROM sync_meta WHERE id = 1"),
     carregarEntradas(),
@@ -496,10 +505,17 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     qtd: numero(body.qtd) ?? 0,
     preco: numero(body.preco),
     precoFraco: numero(body.precoFraco),
+    precoAa: numero(body.precoAa),
+    precoA: numero(body.precoA),
+    precoPerda: numero(body.precoPerda),
+    pago: body.pago === true,
     rendimentoExtra: numero(body.rendimentoExtra),
     observacao: String(body.observacao ?? "").trim(),
     feitaBoa: numero(body.feitaBoa),
+    feitaAa: numero(body.feitaAa),
+    feitaA: numero(body.feitaA),
     feitaFraca: numero(body.feitaFraca),
+    feitaPerda: numero(body.feitaPerda),
     tipoCaixa: String(body.tipoCaixa ?? "").trim(),
     destinos,
   };
@@ -507,7 +523,22 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
   const antiga = antigas.find((entrada) => entrada.id === id);
   if (antiga && body.feitaInformada !== true) {
     nova.feitaBoa = antiga.feitaBoa ?? null;
+    nova.feitaAa = antiga.feitaAa ?? null;
+    nova.feitaA = antiga.feitaA ?? null;
     nova.feitaFraca = antiga.feitaFraca ?? null;
+    nova.feitaPerda = antiga.feitaPerda ?? null;
+  }
+  if (antiga && !Object.prototype.hasOwnProperty.call(body, "precoPerda")) {
+    nova.precoPerda = antiga.precoPerda ?? null;
+  }
+  if (antiga && !Object.prototype.hasOwnProperty.call(body, "precoAa")) {
+    nova.precoAa = antiga.precoAa ?? null;
+  }
+  if (antiga && !Object.prototype.hasOwnProperty.call(body, "precoA")) {
+    nova.precoA = antiga.precoA ?? null;
+  }
+  if (!req.usuario || req.usuario.papel !== "responsavel" || typeof body.pago !== "boolean") {
+    nova.pago = Boolean(antiga?.pago);
   }
   if (req.usuario && req.usuario.papel !== "responsavel" && antiga) {
     if (!podeVerColuna(req.usuario, "produtor")) nova.produtor = antiga.produtor;
@@ -516,6 +547,9 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     if (!podeVerColuna(req.usuario, "preco")) {
       nova.preco = antiga.preco;
       nova.precoFraco = antiga.precoFraco;
+      nova.precoAa = antiga.precoAa ?? null;
+      nova.precoA = antiga.precoA ?? null;
+      nova.precoPerda = antiga.precoPerda ?? null;
     }
   }
   const travas = await lerTravas();
@@ -562,12 +596,12 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     .map((campo) => ({
       campo,
       de: antiga ? (campo === "destinos" ? antiga.destinos : antiga[campo === "preco" ? "preco" : campo]) : null,
-      para: campo === "destinos" ? nova.destinos : campo === "preco" ? { preco: nova.preco, precoFraco: nova.precoFraco } : nova[campo],
+      para: campo === "destinos" ? nova.destinos : campo === "preco" ? { preco: nova.preco, precoFraco: nova.precoFraco, precoAa: nova.precoAa, precoA: nova.precoA, precoPerda: nova.precoPerda } : nova[campo],
     }));
   await comTransacao(async (cliente) => {
     await cliente.query(
-      `INSERT INTO entradas (id, data, produtor, mercadoria, qtd, preco, preco_fraco, rendimento_extra, observacao, feita_boa, feita_fraca, tipo_caixa, atualizado_em)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+      `INSERT INTO entradas (id, data, produtor, mercadoria, qtd, preco, preco_fraco, rendimento_extra, observacao, feita_boa, feita_fraca, tipo_caixa, preco_perda, preco_aa, preco_a, feita_aa, feita_a, feita_perda, pago, atualizado_em)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, NOW())
        ON CONFLICT (id) DO UPDATE SET
          data = EXCLUDED.data,
          produtor = EXCLUDED.produtor,
@@ -575,10 +609,17 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
          qtd = EXCLUDED.qtd,
          preco = EXCLUDED.preco,
          preco_fraco = EXCLUDED.preco_fraco,
+         preco_perda = EXCLUDED.preco_perda,
+         preco_aa = EXCLUDED.preco_aa,
+         preco_a = EXCLUDED.preco_a,
          rendimento_extra = EXCLUDED.rendimento_extra,
          observacao = EXCLUDED.observacao,
          feita_boa = EXCLUDED.feita_boa,
          feita_fraca = EXCLUDED.feita_fraca,
+         feita_aa = EXCLUDED.feita_aa,
+         feita_a = EXCLUDED.feita_a,
+         feita_perda = EXCLUDED.feita_perda,
+         pago = EXCLUDED.pago,
          tipo_caixa = EXCLUDED.tipo_caixa,
          atualizado_em = NOW()`,
       [
@@ -594,6 +635,13 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
         numero(nova.feitaBoa),
         numero(nova.feitaFraca),
         nova.tipoCaixa ?? "",
+        numero(nova.precoPerda),
+        numero(nova.precoAa),
+        numero(nova.precoA),
+        numero(nova.feitaAa),
+        numero(nova.feitaA),
+        numero(nova.feitaPerda),
+        Boolean(nova.pago),
       ],
     );
     await cliente.query("DELETE FROM destinos WHERE entrada_id = $1", [id]);

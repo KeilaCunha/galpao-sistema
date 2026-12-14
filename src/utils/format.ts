@@ -12,14 +12,26 @@ export function formatPreco(value: number | null | undefined): string {
   return value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-/** Preço da folha: bom, e fraco com FR quando existir. Vazio se não tiver nenhum. */
-export function formatParPreco(preco: number | null | undefined, precoFraco: number | null | undefined): string {
+/** Preço da folha: bom, AA, A, fraco e perda, só os que existirem. */
+export function formatParPreco(
+  preco: number | null | undefined,
+  precoFraco: number | null | undefined,
+  precoPerda?: number | null,
+  precoAa?: number | null,
+  precoA?: number | null,
+): string {
+  const partes: string[] = [];
   const bom = formatPreco(preco);
+  const aa = formatPreco(precoAa);
+  const classeA = formatPreco(precoA);
   const fr = formatPreco(precoFraco);
-  if (bom && fr) return `${bom} · ${fr} FR`;
-  if (bom) return bom;
-  if (fr) return `${fr} FR`;
-  return "";
+  const pd = formatPreco(precoPerda);
+  if (bom) partes.push(bom);
+  if (aa) partes.push(`${aa} AA`);
+  if (classeA) partes.push(`${classeA} A`);
+  if (fr) partes.push(`${fr} FR`);
+  if (pd) partes.push(`${pd} PD`);
+  return partes.join(" · ");
 }
 
 /** Lê 45, 45,5 ou 1.234,56 e devolve número */
