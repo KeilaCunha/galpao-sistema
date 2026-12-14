@@ -1,5 +1,6 @@
 import { Check, ChevronDown, ClipboardList, Pencil, Plus, Scale, Search, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { AutorizarModal } from "../auth/AutorizarModal";
 import { CampoTravado } from "../auth/CampoTravado";
 import { useAuth } from "../../context/AuthContext";
@@ -73,6 +74,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
   const podeMarcarPago = ehResponsavel(usuario) || modoLivre;
   const veResumo = verColuna("resumo");
   const sentinelaRef = useRef<HTMLDivElement>(null);
+  const rolagemRef = useRef<HTMLDivElement>(null);
 
   const filtrando = Boolean(filtroProdutor.trim() || filtroMercadoria.trim() || filtroCliente.trim());
 
@@ -150,7 +152,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
   const entradaModal = editandoId ? entradas.find((e) => e.id === editandoId) : undefined;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+    <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white pb-6">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 px-4 py-3 sm:px-5">
         <div>
           <h3 className="text-xs font-bold uppercase tracking-widest text-neutral-600">Operações</h3>
@@ -161,16 +163,16 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
         </Button>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[96rem] border-collapse text-sm">
+      <div ref={rolagemRef} className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <table className="w-full min-w-[86rem] table-fixed border-collapse text-sm">
           <thead>
             <tr className="bg-neutral-50">
-              {vis.produtor && <th className="min-w-[10rem] border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Produtor</th>}
-              {vis.qtd && <th className="w-[5.25rem] min-w-[5.25rem] border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Qtd</th>}
-              {vis.qtdFeita && <th className="min-w-[16rem] whitespace-nowrap border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Qtd feita</th>}
-              {vis.mercadoria && <th className="min-w-[9rem] border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Merc.</th>}
-              {vis.preco && <th className="w-[34rem] min-w-[34rem] whitespace-nowrap border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Preço</th>}
-              {vis.destino && <th className="min-w-[16rem] border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Destino</th>}
+              {vis.produtor && <th className="w-[11.5rem] border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Produtor</th>}
+              {vis.qtd && <th className="w-[5.25rem] border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Qtd</th>}
+              {vis.qtdFeita && <th className="w-[16rem] whitespace-nowrap border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Qtd feita</th>}
+              {vis.mercadoria && <th className="w-[9rem] border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Merc.</th>}
+              {vis.preco && <th className="w-[15rem] border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Preço</th>}
+              {vis.destino && <th className="border-b border-neutral-200 px-2 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-neutral-400">Destino</th>}
               <th className="w-10 min-w-10 border-b border-neutral-200" />
             </tr>
             <tr className="bg-white">
@@ -387,8 +389,8 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                   </td>
                   )}
                   {vis.preco && (
-                  <td className="whitespace-nowrap p-1 align-top">
-                    <div className="flex items-start gap-1">
+                  <td className="p-1 align-top">
+                    <div className="flex flex-wrap items-start gap-1">
                     {podeMarcarPago && (linhaPreenchida || linha.pago) && (
                       <button
                         type="button"
@@ -428,10 +430,10 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
                   </td>
                   )}
                   {vis.destino && (
-                  <td className="px-1.5 py-1.5 align-top">
-                    <div className="flex min-h-[36px] items-start gap-1">
+                  <td className="min-w-0 px-1.5 py-1.5 align-top">
+                    <div className="flex min-h-[36px] min-w-0 flex-wrap items-start gap-1">
                       <div
-                        className="flex min-h-[36px] min-w-[5.5rem] flex-1 cursor-pointer flex-wrap items-center gap-1 rounded-lg p-1 transition hover:bg-neutral-50"
+                        className="flex min-h-[36px] min-w-[8rem] flex-1 cursor-pointer flex-wrap items-center gap-1 rounded-lg p-1 transition hover:bg-neutral-50"
                         onClick={() => {
                           if (!pode("destinos")) return;
                           setEditandoId(linha.id);
@@ -492,6 +494,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
           </tbody>
         </table>
       </div>
+      <BarraArrasteFolha areaRef={rolagemRef} />
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-100 px-4 py-3">
         <p className="text-xs text-neutral-400">
@@ -742,7 +745,7 @@ function PrecosDaFeita({
     );
   }
   return (
-    <div className="flex h-9 flex-nowrap items-center gap-1">
+    <div className="flex min-h-9 flex-wrap items-center gap-1">
       {mostraBom && <CampoPreco value={preco} onChange={onPreco} />}
       {mostraAa && <CampoPreco value={precoAa} onChange={onPrecoAa} marca="aa" />}
       {mostraA && <CampoPreco value={precoA} onChange={onPrecoA} marca="a" />}
@@ -1101,5 +1104,115 @@ function QtdFeitaTomate({ linha }: { linha: LinhaPlanilha }) {
         </span>
       )}
     </>
+  );
+}
+
+function BarraArrasteFolha({ areaRef }: { areaRef: RefObject<HTMLDivElement | null> }) {
+  const trilhaRef = useRef<HTMLDivElement>(null);
+  const [medida, setMedida] = useState({ esquerda: 0, largura: 0, rolagem: 0, max: 0, conteudo: 0 });
+
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area) return;
+    let quadro = 0;
+    const medir = () => {
+      cancelAnimationFrame(quadro);
+      quadro = requestAnimationFrame(() => {
+        const caixa = area.getBoundingClientRect();
+        setMedida({
+          esquerda: caixa.left,
+          largura: caixa.width,
+          rolagem: area.scrollLeft,
+          max: Math.max(0, area.scrollWidth - area.clientWidth),
+          conteudo: area.scrollWidth,
+        });
+      });
+    };
+    medir();
+    area.addEventListener("scroll", medir, { passive: true });
+    const obs = new ResizeObserver(medir);
+    obs.observe(area);
+    const tabela = area.querySelector("table");
+    if (tabela) obs.observe(tabela);
+    window.addEventListener("resize", medir);
+    return () => {
+      cancelAnimationFrame(quadro);
+      area.removeEventListener("scroll", medir);
+      obs.disconnect();
+      window.removeEventListener("resize", medir);
+    };
+  }, [areaRef]);
+
+  if (medida.max < 2 || medida.largura < 80 || typeof document === "undefined") return null;
+
+  const polegar = Math.max(72, (medida.largura / medida.conteudo) * medida.largura);
+  const folga = Math.max(0, medida.largura - polegar);
+  const x = folga === 0 ? 0 : (medida.rolagem / medida.max) * folga;
+
+  function rolarPeloPonto(clientX: number) {
+    const area = areaRef.current;
+    const trilha = trilhaRef.current;
+    if (!area || !trilha) return;
+    const rect = trilha.getBoundingClientRect();
+    const larguraPolegar = Math.max(72, (rect.width / area.scrollWidth) * rect.width);
+    const folgaAtual = rect.width - larguraPolegar;
+    if (folgaAtual <= 0) return;
+    const proporcao = Math.min(1, Math.max(0, (clientX - rect.left - larguraPolegar / 2) / folgaAtual));
+    area.scrollLeft = proporcao * (area.scrollWidth - area.clientWidth);
+  }
+
+  return createPortal(
+    <div
+      className="print:hidden fixed bottom-0 z-30 border-t border-neutral-300 bg-neutral-100 px-2 py-1 shadow-[0_-1px_4px_rgba(0,0,0,0.06)]"
+      style={{ left: medida.esquerda, width: medida.largura }}
+    >
+      <div
+        ref={trilhaRef}
+        className="relative h-2 cursor-pointer rounded-full bg-neutral-300"
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).dataset.polegar != null) return;
+          rolarPeloPonto(e.clientX);
+        }}
+      >
+        <div
+          data-polegar=""
+          role="scrollbar"
+          aria-orientation="horizontal"
+          aria-label="Arrastar a folha para o lado"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(medida.max)}
+          aria-valuenow={Math.round(medida.rolagem)}
+          className="absolute top-0 h-2 cursor-grab rounded-full bg-neutral-600 hover:bg-neutral-700 active:cursor-grabbing"
+          style={{ width: polegar, transform: `translateX(${x}px)` }}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const area = areaRef.current;
+            const trilha = trilhaRef.current;
+            if (!area || !trilha) return;
+            const inicioX = e.clientX;
+            const inicioRolagem = area.scrollLeft;
+            const alvo = e.currentTarget;
+            alvo.setPointerCapture(e.pointerId);
+            const mover = (ev: PointerEvent) => {
+              const larguraPolegar = alvo.getBoundingClientRect().width;
+              const folgaAtual = trilha.clientWidth - larguraPolegar;
+              const maxAtual = area.scrollWidth - area.clientWidth;
+              if (folgaAtual <= 0) return;
+              area.scrollLeft = inicioRolagem + ((ev.clientX - inicioX) / folgaAtual) * maxAtual;
+            };
+            const soltar = () => {
+              alvo.removeEventListener("pointermove", mover);
+              alvo.removeEventListener("pointerup", soltar);
+              alvo.removeEventListener("pointercancel", soltar);
+            };
+            alvo.addEventListener("pointermove", mover);
+            alvo.addEventListener("pointerup", soltar);
+            alvo.addEventListener("pointercancel", soltar);
+          }}
+        />
+      </div>
+    </div>,
+    document.body,
   );
 }
