@@ -225,7 +225,7 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
               const linhaPreenchida = Boolean(linha.produtor.trim() || linha.mercadoria.trim() || (linha.qtd ?? 0) > 0);
               const linhaPaga = podeMarcarPago && Boolean(linha.pago);
               return (
-                <tr key={linha.id} className={`border-b-4 border-neutral-600 last:border-0${linhaPaga ? " bg-success-50" : ""}`}>
+                <tr key={linha.id} className={`border-b-4 border-neutral-600 last:border-0${linhaPaga ? " bg-[#b7e6c8] dark:bg-[#1f5c38]" : ""}`}>
                   {vis.produtor && (
                   <td className="p-1 align-top">
                     <CampoTravado travado={travado(linha.id, "produtor")} onLiberar={() => setPedido({ id: linha.id, campos: ["produtor"] })}>
