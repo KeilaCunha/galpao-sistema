@@ -321,16 +321,15 @@ function obsDaEntrada(
   local: EntradaLancamento,
   remota?: EntradaLancamento,
   guardadas?: Record<string, string>,
-  sujas?: Set<string>,
+  _sujas?: Set<string>,
 ): string | undefined {
   const lembrada = guardadas?.[local.id]?.trim() ?? "";
   const daTela = local.observacao?.trim() ?? "";
   const localTexto = lembrada || daTela;
   const temRemota = Boolean(remota && "observacao" in remota);
   const bancoTexto = temRemota ? (remota?.observacao?.trim() ?? "") : "";
-  const suja = sujas?.has(local.id) ?? false;
-  // Texto que o Joni já conferiu neste notebook e o banco ainda não tem.
-  if (localTexto && (!temRemota || !bancoTexto || (suja && localTexto !== bancoTexto))) return localTexto;
+  // Texto que este notebook já conferiu e o banco ainda não tem (ou ainda não bate com o banco).
+  if (localTexto && (!temRemota || !bancoTexto || localTexto !== bancoTexto)) return localTexto;
   if (temRemota) return bancoTexto || undefined;
   return localTexto || undefined;
 }
@@ -355,7 +354,7 @@ function tipoCaixaGuardado(
   local: EntradaLancamento,
   remota?: EntradaLancamento,
   guardadas?: Record<string, string>,
-  sujas?: Set<string>,
+  _sujas?: Set<string>,
 ): string | undefined {
   const lembrada = guardadas?.[local.id]?.trim() ?? "";
   const daTela = local.tipoCaixa?.trim() ?? "";
@@ -363,8 +362,7 @@ function tipoCaixaGuardado(
   const temRemota = Boolean(remota && "tipoCaixa" in remota);
   const bancoTipo = temRemota ? (remota?.tipoCaixa?.trim() ?? "") : "";
   const bancoVazio = !temRemota || !bancoTipo || ehTipoCaixaPadrao(bancoTipo);
-  const suja = sujas?.has(local.id) ?? false;
-  if (localTipo && !ehTipoCaixaPadrao(localTipo) && (bancoVazio || (suja && localTipo !== bancoTipo))) return localTipo;
+  if (localTipo && !ehTipoCaixaPadrao(localTipo) && (bancoVazio || localTipo !== bancoTipo)) return localTipo;
   if (temRemota) return bancoTipo || undefined;
   return localTipo || daTela || undefined;
 }
@@ -444,7 +442,7 @@ function feitaDaEntrada(
   local: EntradaLancamento,
   remota?: EntradaLancamento,
   guardadas?: Record<string, FeitaGuardada>,
-  sujas?: Set<string>,
+  _sujas?: Set<string>,
 ): { feitaBoa?: number | null; feitaFraca?: number | null; feitaAa?: number | null; feitaA?: number | null; feitaPerda?: number | null } {
   const lembrada = guardadas?.[local.id];
   const daMemoria = lembrada
@@ -453,11 +451,11 @@ function feitaDaEntrada(
   const daTela = pacoteFeita(local.feitaBoa, local.feitaFraca, local.feitaAa, local.feitaA, local.feitaPerda);
   const candidata = daMemoria && !feitaVazia(daMemoria) ? daMemoria : !feitaVazia(daTela) ? daTela : null;
   const bancoVazio = !remota || feitaVazia(remota);
-  const suja = sujas?.has(local.id) ?? false;
-  // Tudo que este notebook já conferiu e o banco ainda não tem (ou o envio anterior não gravou).
-  if (candidata && (bancoVazio || (suja && feitaDiferente(candidata, remota ?? {})))) {
+  // Tudo que este notebook já conferiu e o banco ainda não tem (ou ainda não bate com o banco).
+  if (candidata && (bancoVazio || feitaDiferente(candidata, remota ?? {}))) {
     feitasInformadas.add(local.id);
     editadosNestaSessao.add(local.id);
+    marcarSuja(local.id);
     return candidata;
   }
   if (!remota) return {};
