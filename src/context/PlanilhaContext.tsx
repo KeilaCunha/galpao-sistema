@@ -317,12 +317,22 @@ function mesmosPedidos(a: PedidoCliente[], b: PedidoCliente[]): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function obsDaEntrada(local: EntradaLancamento, remota?: EntradaLancamento, guardadas?: Record<string, string>): string | undefined {
-  if (remota && "observacao" in remota) return remota.observacao?.trim() ? remota.observacao : undefined;
-  const daTela = local.observacao?.trim();
-  if (daTela) return local.observacao;
-  const lembrada = guardadas?.[local.id]?.trim();
-  return lembrada || undefined;
+function obsDaEntrada(
+  local: EntradaLancamento,
+  remota?: EntradaLancamento,
+  guardadas?: Record<string, string>,
+  sujas?: Set<string>,
+): string | undefined {
+  const lembrada = guardadas?.[local.id]?.trim() ?? "";
+  const daTela = local.observacao?.trim() ?? "";
+  const localTexto = lembrada || daTela;
+  const temRemota = Boolean(remota && "observacao" in remota);
+  const bancoTexto = temRemota ? (remota?.observacao?.trim() ?? "") : "";
+  const suja = sujas?.has(local.id) ?? false;
+  // Texto que o Joni já conferiu neste notebook e o banco ainda não tem.
+  if (localTexto && (!temRemota || !bancoTexto || (suja && localTexto !== bancoTexto))) return localTexto;
+  if (temRemota) return bancoTexto || undefined;
+  return localTexto || undefined;
 }
 
 function lembrarObservacao(id: string, texto: string | undefined) {
@@ -345,12 +355,18 @@ function tipoCaixaGuardado(
   local: EntradaLancamento,
   remota?: EntradaLancamento,
   guardadas?: Record<string, string>,
+  sujas?: Set<string>,
 ): string | undefined {
-  if (remota && "tipoCaixa" in remota) return remota.tipoCaixa?.trim() || undefined;
-  const lembrada = guardadas?.[local.id]?.trim();
-  if (lembrada) return lembrada;
-  const daTela = local.tipoCaixa?.trim();
-  return daTela || undefined;
+  const lembrada = guardadas?.[local.id]?.trim() ?? "";
+  const daTela = local.tipoCaixa?.trim() ?? "";
+  const localTipo = lembrada || (daTela && !ehTipoCaixaPadrao(daTela) ? daTela : "");
+  const temRemota = Boolean(remota && "tipoCaixa" in remota);
+  const bancoTipo = temRemota ? (remota?.tipoCaixa?.trim() ?? "") : "";
+  const bancoVazio = !temRemota || !bancoTipo || ehTipoCaixaPadrao(bancoTipo);
+  const suja = sujas?.has(local.id) ?? false;
+  if (localTipo && !ehTipoCaixaPadrao(localTipo) && (bancoVazio || (suja && localTipo !== bancoTipo))) return localTipo;
+  if (temRemota) return bancoTipo || undefined;
+  return localTipo || daTela || undefined;
 }
 
 type FeitaGuardada = { boa: number | null; fraca: number | null; aa?: number | null; a?: number | null; perda?: number | null };
@@ -378,21 +394,74 @@ function pagoDaEntrada(local: EntradaLancamento, remota?: EntradaLancamento): bo
   return Boolean(local.pago);
 }
 
+function pacoteFeita(
+  boa: number | null | undefined,
+  fraca: number | null | undefined,
+  aa: number | null | undefined,
+  a: number | null | undefined,
+  perda: number | null | undefined,
+) {
+  return {
+    feitaBoa: boa ?? null,
+    feitaFraca: fraca ?? null,
+    feitaAa: aa ?? null,
+    feitaA: a ?? null,
+    feitaPerda: perda ?? null,
+  };
+}
+
+function feitaVazia(entrada?: {
+  feitaBoa?: number | null;
+  feitaFraca?: number | null;
+  feitaAa?: number | null;
+  feitaA?: number | null;
+  feitaPerda?: number | null;
+} | null): boolean {
+  if (!entrada) return true;
+  return (
+    (entrada.feitaBoa ?? null) == null &&
+    (entrada.feitaFraca ?? null) == null &&
+    (entrada.feitaAa ?? null) == null &&
+    (entrada.feitaA ?? null) == null &&
+    (entrada.feitaPerda ?? null) == null
+  );
+}
+
+function feitaDiferente(
+  a: { feitaBoa?: number | null; feitaFraca?: number | null; feitaAa?: number | null; feitaA?: number | null; feitaPerda?: number | null },
+  b: { feitaBoa?: number | null; feitaFraca?: number | null; feitaAa?: number | null; feitaA?: number | null; feitaPerda?: number | null },
+): boolean {
+  return (
+    (a.feitaBoa ?? null) !== (b.feitaBoa ?? null) ||
+    (a.feitaFraca ?? null) !== (b.feitaFraca ?? null) ||
+    (a.feitaAa ?? null) !== (b.feitaAa ?? null) ||
+    (a.feitaA ?? null) !== (b.feitaA ?? null) ||
+    (a.feitaPerda ?? null) !== (b.feitaPerda ?? null)
+  );
+}
+
 function feitaDaEntrada(
   local: EntradaLancamento,
   remota?: EntradaLancamento,
   guardadas?: Record<string, FeitaGuardada>,
+  sujas?: Set<string>,
 ): { feitaBoa?: number | null; feitaFraca?: number | null; feitaAa?: number | null; feitaA?: number | null; feitaPerda?: number | null } {
   const lembrada = guardadas?.[local.id];
-  const doBanco = (campo: "feitaBoa" | "feitaFraca" | "feitaAa" | "feitaA" | "feitaPerda", reserva: number | null | undefined) =>
-    remota && campo in remota ? (remota[campo] ?? null) : (reserva ?? null);
-  const feitaBoa = doBanco("feitaBoa", lembrada ? lembrada.boa : local.feitaBoa);
-  const feitaFraca = doBanco("feitaFraca", lembrada ? lembrada.fraca : local.feitaFraca);
-  const feitaAa = doBanco("feitaAa", lembrada?.aa ?? local.feitaAa);
-  const feitaA = doBanco("feitaA", lembrada?.a ?? local.feitaA);
-  const feitaPerda = doBanco("feitaPerda", lembrada?.perda ?? local.feitaPerda);
-  if (!remota && feitaBoa == null && feitaFraca == null && feitaAa == null && feitaA == null && feitaPerda == null) return {};
-  return { feitaBoa, feitaFraca, feitaAa, feitaA, feitaPerda };
+  const daMemoria = lembrada
+    ? pacoteFeita(lembrada.boa, lembrada.fraca, lembrada.aa, lembrada.a, lembrada.perda)
+    : null;
+  const daTela = pacoteFeita(local.feitaBoa, local.feitaFraca, local.feitaAa, local.feitaA, local.feitaPerda);
+  const candidata = daMemoria && !feitaVazia(daMemoria) ? daMemoria : !feitaVazia(daTela) ? daTela : null;
+  const bancoVazio = !remota || feitaVazia(remota);
+  const suja = sujas?.has(local.id) ?? false;
+  // Tudo que este notebook já conferiu e o banco ainda não tem (ou o envio anterior não gravou).
+  if (candidata && (bancoVazio || (suja && feitaDiferente(candidata, remota ?? {})))) {
+    feitasInformadas.add(local.id);
+    editadosNestaSessao.add(local.id);
+    return candidata;
+  }
+  if (!remota) return {};
+  return pacoteFeita(remota.feitaBoa, remota.feitaFraca, remota.feitaAa, remota.feitaA, remota.feitaPerda);
 }
 
 function mesclarEntradas(
@@ -406,6 +475,7 @@ function mesclarEntradas(
   const obsGuardadas = loadFromStorage<Record<string, string>>("entrada-obs-v1", {});
   const feitaGuardadas = loadFromStorage<Record<string, FeitaGuardada>>("entrada-feita-v1", {});
   const tipoGuardadas = loadFromStorage<Record<string, string>>("entrada-tipo-caixa-v1", {});
+  const sujas = new Set(lerSujas());
 
   for (const entrada of local) {
     if (pendentes.has(entrada.id)) {
@@ -413,7 +483,7 @@ function mesclarEntradas(
       const editandoFeitaAqui = feitasInformadas.has(entrada.id);
       resultado.push(
         remota && !editandoFeitaAqui
-          ? { ...entrada, ...feitaDaEntrada(entrada, remota, feitaGuardadas) }
+          ? { ...entrada, ...feitaDaEntrada(entrada, remota, feitaGuardadas, sujas) }
           : entrada,
       );
       vistos.add(entrada.id);
@@ -424,10 +494,10 @@ function mesclarEntradas(
       resultado.push({
         ...remota,
         pago: pagoDaEntrada(entrada, remota),
-        observacao: obsDaEntrada(entrada, remota, obsGuardadas),
-        tipoCaixa: tipoCaixaGuardado(entrada, remota, tipoGuardadas),
+        observacao: obsDaEntrada(entrada, remota, obsGuardadas, sujas),
+        tipoCaixa: tipoCaixaGuardado(entrada, remota, tipoGuardadas, sujas),
         destinos: mesclarDestinos(entrada.destinos ?? [], remota.destinos ?? []),
-        ...feitaDaEntrada(entrada, remota, feitaGuardadas),
+        ...feitaDaEntrada(entrada, remota, feitaGuardadas, sujas),
       });
       vistos.add(entrada.id);
       continue;
@@ -442,9 +512,9 @@ function mesclarEntradas(
     resultado.push({
       ...entrada,
       pago: Boolean(entrada.pago),
-      observacao: entrada.observacao?.trim() || obsGuardadas[entrada.id] || undefined,
-      tipoCaixa: tipoCaixaGuardado(entrada, entrada, tipoGuardadas),
-      ...feitaDaEntrada(entrada, entrada, feitaGuardadas),
+      observacao: obsDaEntrada(entrada, entrada, obsGuardadas, sujas),
+      tipoCaixa: tipoCaixaGuardado(entrada, entrada, tipoGuardadas, sujas),
+      ...feitaDaEntrada(entrada, entrada, feitaGuardadas, sujas),
     });
   }
 
@@ -625,10 +695,11 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!usandoBanco) return;
-    for (const id of lerSujas()) {
+    const idsSalvar = new Set([...lerSujas(), ...feitasInformadas]);
+    for (const id of idsSalvar) {
       const entrada = entradasRef.current.find((item) => item.id === id);
       if (entrada) agendarSalvar(entrada);
-      else limparSuja(id);
+      else if (!feitasInformadas.has(id)) limparSuja(id);
     }
     const esperas: number[] = [];
     let atraso = 0;
@@ -650,7 +721,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     const aoSair = () => {
       guardarVista(entradasRef.current, pedidosRef.current);
       if (!bancoRef.current) return;
-      for (const id of lerSujas()) {
+      for (const id of new Set([...lerSujas(), ...feitasInformadas])) {
         const entrada = entradasRef.current.find((item) => item.id === id);
         if (!entrada || !entradaPersistivel(entrada)) continue;
         putAoSair(`/entradas/${entrada.id}`, {
