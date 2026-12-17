@@ -63,6 +63,8 @@ export interface LinhaFornecedor {
   feitaFraca?: number | null;
   feitaPerda?: number | null;
   pago?: boolean;
+  /** Carga de outro dia: a linha entrou porque o destino foi feito na sobra neste período. */
+  vendaDaSobra?: boolean;
 }
 
 export function valorPagarFornecedor(
@@ -147,19 +149,19 @@ function perdaDaFolha(entrada: EntradaLancamento, perdaDestino: number): number 
   }).perda;
 }
 
+/** Tudo que foi destinado nesta carga: venda do dia, sobra e venda feita depois na sobra. */
 function destinosDaFolhaCarga(entrada: EntradaLancamento): DestinoEntrada[] {
   return destinosDa(entrada).filter((destino) => {
-    if (destinoEhSobra(destino)) return false;
     if ((destino.perda ?? 0) > 0) return true;
     return destinoTemQuantidade(destino);
   });
 }
 
-function resultadoCarga(entrada: EntradaLancamento) {
+function somarDestinos(destinos: DestinoEntrada[]) {
   let boa = 0;
   let fraca = 0;
   let perda = 0;
-  for (const destino of destinosDa(entrada)) {
+  for (const destino of destinos) {
     if (destinoEhSobra(destino)) continue;
     perda += destino.perda ?? 0;
     if (tipoEhPerda(destino.tipo)) continue;
@@ -168,6 +170,10 @@ function resultadoCarga(entrada: EntradaLancamento) {
     else boa += qtd;
   }
   return { boa, fraca, perda };
+}
+
+function resultadoCarga(entrada: EntradaLancamento) {
+  return somarDestinos(destinosDa(entrada));
 }
 
 export function montarRelatorioOperacao(
@@ -260,23 +266,35 @@ export function montarRelatorioFornecedor(
   ate: string,
 ): RelatorioFornecedor {
   const grupos = new Map<string, GrupoFornecedor>();
+  const inicio = diaIso(de);
+  const fim = diaIso(ate);
 
   for (const entrada of entradas.filter(entradaValida)) {
-    if (!noPeriodo(entrada.data, diaIso(de), diaIso(ate))) continue;
+    const chegou = noPeriodo(entrada.data, inicio, fim);
+    const todos = destinosDaFolhaCarga(entrada);
+    const doPeriodo = todos
+      .filter((destino) => noPeriodo(dataDoDestino(destino, entrada), inicio, fim))
+      .sort((a, b) => dataDoDestino(a, entrada).localeCompare(dataDoDestino(b, entrada)));
+    if (!chegou && doPeriodo.length === 0) continue;
+    const vendaDaSobra = !chegou;
     const produtor = entrada.produtor.trim() || "Sem fornecedor";
-    const resultado = resultadoCarga(entrada);
+    const resultado = vendaDaSobra ? somarDestinos(doPeriodo) : resultadoCarga(entrada);
     const preco = entrada.preco;
     const precoFraco = entrada.precoFraco ?? null;
     const precoAa = entrada.precoAa ?? null;
     const precoA = entrada.precoA ?? null;
     const precoPerda = entrada.precoPerda ?? null;
-    const classes = classesPagasAparte(entrada);
-    const perda = perdaDaFolha(entrada, resultado.perda);
+    const classes = vendaDaSobra
+      ? { aa: 0, a: 0, boa: null as number | null, fraca: null as number | null }
+      : classesPagasAparte(entrada);
+    const perda = vendaDaSobra ? resultado.perda : perdaDaFolha(entrada, resultado.perda);
+    const destinos = chegou ? todos : doPeriodo;
+    const veioSobra = doPeriodo.reduce((soma, destino) => soma + Math.max(0, qtdDestino(destino) ?? 0), 0);
     const linha: LinhaFornecedor = {
       id: entrada.id,
-      data: entrada.data,
+      data: vendaDaSobra ? dataDoDestino(doPeriodo[0], entrada) : entrada.data,
       mercadoria: entrada.mercadoria,
-      veio: entrada.qtd,
+      veio: vendaDaSobra ? veioSobra : entrada.qtd,
       boa: resultado.boa,
       fraca: resultado.fraca,
       perda,
@@ -286,16 +304,17 @@ export function montarRelatorioFornecedor(
       precoA,
       precoPerda,
       valor: valorPagarFornecedor(classes.boa ?? resultado.boa, classes.fraca ?? resultado.fraca, preco, precoFraco, perda, precoPerda, classes.aa, precoAa, classes.a, precoA),
-      destinos: destinosDaFolhaCarga(entrada),
-      destinosFeito: destinosDa(entrada),
+      destinos,
+      destinosFeito: vendaDaSobra ? doPeriodo : destinosDa(entrada),
       observacao: entrada.observacao?.trim() || undefined,
-      rendimentoExtra: entrada.rendimentoExtra,
-      feitaBoa: entrada.feitaBoa,
-      feitaAa: entrada.feitaAa,
-      feitaA: entrada.feitaA,
-      feitaFraca: entrada.feitaFraca,
-      feitaPerda: entrada.feitaPerda,
+      rendimentoExtra: vendaDaSobra ? undefined : entrada.rendimentoExtra,
+      feitaBoa: vendaDaSobra ? null : entrada.feitaBoa,
+      feitaAa: vendaDaSobra ? null : entrada.feitaAa,
+      feitaA: vendaDaSobra ? null : entrada.feitaA,
+      feitaFraca: vendaDaSobra ? null : entrada.feitaFraca,
+      feitaPerda: vendaDaSobra ? null : entrada.feitaPerda,
       pago: Boolean(entrada.pago),
+      vendaDaSobra,
     };
     const grupo = grupos.get(produtor) ?? {
       produtor,
@@ -307,11 +326,11 @@ export function montarRelatorioFornecedor(
       valor: 0,
     };
     grupo.linhas.push(linha);
-    grupo.veio += linha.veio;
+    if (!vendaDaSobra) grupo.veio += linha.veio;
     grupo.boa += linha.boa;
     grupo.fraca += linha.fraca;
     grupo.perda += linha.perda;
-    grupo.valor += linha.valor;
+    if (!vendaDaSobra) grupo.valor += linha.valor;
     grupos.set(produtor, grupo);
   }
 

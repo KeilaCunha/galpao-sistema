@@ -70,6 +70,7 @@ function estilos(): string {
       .chip.fr { background: #fffbeb; color: #b45309; }
       .chip.perda { background: #fef2f2; color: #dc2626; }
       .chip.sobra { background: #fffbeb; color: #b45309; }
+      .marca-sobra { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 4px; background: #fffbeb; color: #b45309; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
       tfoot td { font-weight: 700; border-top: 2px solid #171717; }
       tr.separa-data td { border-top: 3px solid #171717; border-bottom: none; padding: 0; height: 0; line-height: 0; font-size: 0; }
       tfoot .rotulo { display: block; margin-top: 2px; font-size: 9px; font-weight: 700; color: #737373; text-transform: uppercase; letter-spacing: 0.06em; }
@@ -241,7 +242,7 @@ export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
           (linha, i) => `
           ${i > 0 && grupo.linhas[i - 1].data !== linha.data ? `<tr class="separa-data"><td colspan="5"></td></tr>` : ""}
           <tr>
-            <td class="mercadoria">${esc(formatDate(linha.data))} · ${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
+            <td class="mercadoria">${linha.vendaDaSobra ? `<span class="marca-sobra">da sobra</span>` : ""}${esc(formatDate(linha.data))} · ${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
             <td class="veio">${linha.veio}</td>
             <td class="feito">${htmlFeitoFolha(linha)}</td>
             <td class="preco">${esc(formatParPreco(linha.preco, linha.precoFraco, linha.precoPerda, linha.precoAa, linha.precoA))}</td>

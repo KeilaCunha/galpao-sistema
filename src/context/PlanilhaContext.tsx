@@ -473,6 +473,7 @@ type FeitaGuardada = { boa: number | null; fraca: number | null; aa?: number | n
 const feitasInformadas = new Set<string>();
 const editadosNestaSessao = new Set<string>();
 const reenvioFeita = new Set<string>();
+const reenvioBaseFeita = new Set<string>();
 
 function lembrarFeita(
   id: string,
@@ -594,6 +595,7 @@ function feitaDaEntrada(
 function soltarFeitaRecusada(id: string) {
   feitasInformadas.delete(id);
   editadosNestaSessao.delete(id);
+  reenvioBaseFeita.delete(id);
   limparFeitaNestaAba(id);
   limparSuja(id);
   limparPendente(id);
@@ -949,6 +951,29 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     setEntradas(proxima);
   }
 
+  async function repetirFeita(id: string) {
+    const agora = entradasRef.current.find((item) => item.id === id);
+    if (!agora || !feitaPositiva(agora) || reenvioBaseFeita.has(id)) {
+      soltarFeitaRecusada(id);
+      await sincronizarAgora({ forcar: true });
+      return;
+    }
+    reenvioBaseFeita.add(id);
+    const pacote = await sincronizarAgora({ forcar: true });
+    const remota = pacote?.entradas.find((item) => item.id === id);
+    if (remota) {
+      const gravada = paraApi(remota);
+      gravadasRef.current = { ...gravadasRef.current, [id]: gravada };
+      setGravadas((prev) => ({ ...prev, [id]: gravada }));
+    }
+    const atual = entradasRef.current.find((item) => item.id === id);
+    if (!atual) return;
+    feitasInformadas.add(id);
+    marcarFeitaNestaAba(id);
+    marcarSuja(id);
+    agendarSalvar(atual);
+  }
+
   function agendarSalvar(entrada: EntradaLancamento) {
     if (!bancoRef.current) return;
     invalidarSyncEmCurso();
@@ -984,6 +1009,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           feitasInformadas.delete(entrada.id);
           editadosNestaSessao.delete(entrada.id);
           reenvioFeita.delete(entrada.id);
+          reenvioBaseFeita.delete(entrada.id);
           limparFeitaNestaAba(entrada.id);
           limparDestinosAlterados(entrada.id);
           limparSuja(entrada.id);
@@ -1007,8 +1033,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             invalidarSyncEmCurso();
             if (resposta?.feitaMantida) {
               if (!aindaEhEsta()) return;
-              soltarFeitaRecusada(entrada.id);
-              void sincronizarAgora({ forcar: true });
+              void repetirFeita(entrada.id);
               return;
             }
             if (resposta?.ignorado) {
@@ -1055,8 +1080,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
                 });
                 if (!aindaEhEsta()) return;
                 if (resposta?.feitaMantida) {
-                  soltarFeitaRecusada(tela.id);
-                  void sincronizarAgora({ forcar: true });
+                  void repetirFeita(tela.id);
                   return;
                 }
                 confirmar(corpo);
@@ -1234,6 +1258,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         feitasInformadas.delete(id);
         editadosNestaSessao.delete(id);
         reenvioFeita.delete(id);
+        reenvioBaseFeita.delete(id);
         limparFeitaNestaAba(id);
         limparDestinosAlterados(id);
         marcarApagada(id);

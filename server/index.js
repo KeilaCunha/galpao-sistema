@@ -578,12 +578,10 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     const base = body.feitaBase;
     const temBase = Boolean(base) && typeof base === "object" && !Array.isArray(base);
     const bancoPositivo = totalFeita(antiga) > 0;
-    const baseConfere = temBase && feitaIgual(base, antiga);
-    const clienteSemBase = !temBase;
     const querTrocar = !feitaIgual(body, antiga);
-    // Sem a base que este computador viu, ou com base velha, não pisa na quantidade
-    // que outro computador já gravou. Página antiga também não apaga o número novo.
-    if (bancoPositivo && querTrocar && (clienteSemBase || !baseConfere)) {
+    // Página antiga, sem a base, não troca um número que já está no banco.
+    // Quem mandou a base gravou o que digitou, mesmo se a base estiver desatualizada.
+    if (bancoPositivo && querTrocar && !temBase) {
       for (const campo of CAMPOS_FEITA) nova[campo] = antiga[campo] ?? null;
       feitaMantida = true;
     } else {

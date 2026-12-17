@@ -405,6 +405,9 @@ function PreviewFornecedor({
                           </button>
                         )}
                         <span>
+                          {linha.vendaDaSobra && (
+                            <span className="mr-1.5 rounded bg-warning-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-warning-700">da sobra</span>
+                          )}
                           <span className="font-bold text-neutral-900">{formatDate(linha.data)}</span>
                           {" · "}
                           {linha.mercadoria}
@@ -416,8 +419,8 @@ function PreviewFornecedor({
                     <td className="border-l border-neutral-300 px-3 py-2.5 text-left align-top">
                       <FeitoEditavel
                         linha={linha}
-                        editando={podeEditarFeita && editandoFeitaId === linha.id}
-                        podeEditar={podeEditarFeita}
+                        editando={podeEditarFeita && !linha.vendaDaSobra && editandoFeitaId === linha.id}
+                        podeEditar={podeEditarFeita && !linha.vendaDaSobra}
                         onEditar={() => setEditandoFeitaId(linha.id)}
                         onPronto={() => setEditandoFeitaId(null)}
                         onGravar={(patch) => updateEntrada(linha.id, patch)}
@@ -854,11 +857,18 @@ function CampoQtdFeita({
   const textoBoaRef = useRef(textoBoa);
   const textoFracaRef = useRef(textoFraca);
   const textoPerdaRef = useRef(textoPerda);
+  const digitouBoa = useRef(false);
+  const digitouFraca = useRef(false);
+  const digitouPerda = useRef(false);
   focoRef.current = foco;
 
   useEffect(() => {
     if (focoRef.current === "boa") return;
     const texto = numeroParaTexto(boa);
+    if (digitouBoa.current) {
+      if (texto === textoBoaRef.current) digitouBoa.current = false;
+      return;
+    }
     textoBoaRef.current = texto;
     setTextoBoa(texto);
   }, [boa]);
@@ -866,6 +876,10 @@ function CampoQtdFeita({
   useEffect(() => {
     if (focoRef.current === "fraca") return;
     const texto = numeroParaTexto(fraca);
+    if (digitouFraca.current) {
+      if (texto === textoFracaRef.current) digitouFraca.current = false;
+      return;
+    }
     textoFracaRef.current = texto;
     setTextoFraca(texto);
   }, [fraca]);
@@ -873,6 +887,10 @@ function CampoQtdFeita({
   useEffect(() => {
     if (focoRef.current === "perda") return;
     const texto = numeroParaTexto(perda);
+    if (digitouPerda.current) {
+      if (texto === textoPerdaRef.current) digitouPerda.current = false;
+      return;
+    }
     textoPerdaRef.current = texto;
     setTextoPerda(texto);
   }, [perda]);
@@ -903,6 +921,7 @@ function CampoQtdFeita({
         onFocus={() => setFoco("boa")}
         onChange={(e) => {
           const valor = soQtdDigitada(e.target.value);
+          digitouBoa.current = true;
           textoBoaRef.current = valor;
           setTextoBoa(valor);
         }}
@@ -923,6 +942,7 @@ function CampoQtdFeita({
           onFocus={() => setFoco("fraca")}
           onChange={(e) => {
             const valor = soQtdDigitada(e.target.value);
+            digitouFraca.current = true;
             textoFracaRef.current = valor;
             setTextoFraca(valor);
           }}
@@ -945,6 +965,7 @@ function CampoQtdFeita({
           onFocus={() => setFoco("perda")}
           onChange={(e) => {
             const valor = soQtdDigitada(e.target.value);
+            digitouPerda.current = true;
             textoPerdaRef.current = valor;
             setTextoPerda(valor);
           }}
