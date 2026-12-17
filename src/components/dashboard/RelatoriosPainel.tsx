@@ -743,6 +743,7 @@ function FeitoEditavel({
     rendimentoExtra?: number;
   }) => void;
 }) {
+  const salvarAgora = useRef<(() => void) | null>(null);
   if (editando) {
     const args = argsDaFeita(linha);
     const resumo = resumoQtdFeita(args);
@@ -754,6 +755,7 @@ function FeitoEditavel({
           {ehTomate(linha.mercadoria) ? (
             <CampoQtdFeitaTomate
               classes={classesFeitaTomate(args)}
+              salvarAgora={salvarAgora}
               onChange={(campo, valor) => onGravar({ [campo]: valor })}
             />
           ) : (
@@ -761,6 +763,7 @@ function FeitoEditavel({
               boa={linha.feitaBoa ?? resumo.boa}
               fraca={linha.feitaFraca ?? resumo.fraca}
               perda={linha.feitaPerda ?? resumo.perda}
+              salvarAgora={salvarAgora}
               onChange={(boa, fraca) => {
                 const extra = extraDeFeita(linha.veio, linha.destinosFeito, boa, fraca);
                 onGravar({
@@ -774,6 +777,10 @@ function FeitoEditavel({
           )}
           <button
             type="button"
+            onMouseDown={(evento) => {
+              evento.preventDefault();
+              salvarAgora.current?.();
+            }}
             onClick={onPronto}
             className="rounded-md p-1 text-success-600 hover:bg-success-50"
             title="Pronto"
@@ -815,7 +822,7 @@ function numeroParaTexto(valor: number | null): string {
 
 function textoParaQtd(texto: string): number | null {
   const limpo = texto.trim();
-  if (limpo === "") return 0;
+  if (limpo === "") return null;
   const numero = Number(limpo);
   return Number.isFinite(numero) ? Math.max(0, numero) : null;
 }
@@ -828,14 +835,16 @@ function CampoQtdFeita({
   boa,
   fraca,
   perda,
+  salvarAgora,
   onChange,
   onPerda,
 }: {
   boa: number | null;
   fraca: number | null;
   perda: number | null;
+  salvarAgora: { current: (() => void) | null };
   onChange: (boa: number | null, fraca: number | null) => void;
-  onPerda: (perda: number) => void;
+  onPerda: (perda: number | null) => void;
 }) {
   const [textoBoa, setTextoBoa] = useState(() => numeroParaTexto(boa));
   const [textoFraca, setTextoFraca] = useState(() => numeroParaTexto(fraca));
@@ -871,9 +880,14 @@ function CampoQtdFeita({
   function gravar(proximaBoa: string, proximaFraca: string) {
     const nBoa = textoParaQtd(proximaBoa);
     const nFraca = textoParaQtd(proximaFraca);
-    if (nBoa == null || nFraca == null) return;
+    if ((proximaBoa.trim() !== "" && nBoa == null) || (proximaFraca.trim() !== "" && nFraca == null)) return;
     onChange(nBoa, nFraca);
   }
+
+  salvarAgora.current = () => {
+    gravar(textoBoaRef.current, textoFracaRef.current);
+    onPerda(textoParaQtd(textoPerdaRef.current));
+  };
 
   const campo =
     "h-8 w-11 shrink-0 rounded-md bg-transparent px-1 text-center text-sm tabular-nums text-neutral-800 outline-none focus:bg-brand-50/70 focus:ring-2 focus:ring-brand-300";
@@ -936,7 +950,7 @@ function CampoQtdFeita({
           }}
           onBlur={() => {
             setFoco(null);
-            onPerda(textoParaQtd(textoPerdaRef.current) ?? 0);
+            onPerda(textoParaQtd(textoPerdaRef.current));
           }}
         />
         <span className="shrink-0 text-[10px] font-extrabold uppercase text-danger-600">pd</span>
@@ -947,10 +961,12 @@ function CampoQtdFeita({
 
 function CampoQtdFeitaTomate({
   classes,
+  salvarAgora,
   onChange,
 }: {
   classes: { bom: number; aa: number; a: number; fr: number; perda: number };
-  onChange: (campo: "feitaBoa" | "feitaAa" | "feitaA" | "feitaFraca" | "feitaPerda", valor: number) => void;
+  salvarAgora: { current: (() => void) | null };
+  onChange: (campo: "feitaBoa" | "feitaAa" | "feitaA" | "feitaFraca" | "feitaPerda", valor: number | null) => void;
 }) {
   const [textoBom, setTextoBom] = useState(numeroParaTexto(classes.bom));
   const [textoAa, setTextoAa] = useState(numeroParaTexto(classes.aa));
@@ -965,7 +981,14 @@ function CampoQtdFeitaTomate({
   const campo =
     "h-8 w-11 rounded-md bg-transparent text-center text-sm font-semibold tabular-nums text-neutral-800 outline-none focus:bg-brand-50/70 focus:ring-2 focus:ring-brand-300";
   const gravar = (campoNome: "feitaBoa" | "feitaAa" | "feitaA" | "feitaFraca" | "feitaPerda", texto: string) => {
-    onChange(campoNome, textoParaQtd(texto) ?? 0);
+    onChange(campoNome, textoParaQtd(texto));
+  };
+  salvarAgora.current = () => {
+    gravar("feitaBoa", textoBomRef.current);
+    gravar("feitaAa", textoAaRef.current);
+    gravar("feitaA", textoARef.current);
+    gravar("feitaFraca", textoFrRef.current);
+    gravar("feitaPerda", textoPerdaRef.current);
   };
   return (
     <div className="flex flex-wrap items-center gap-1">

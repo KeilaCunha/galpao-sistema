@@ -508,6 +508,19 @@ function feitaVazia(entrada?: {
   );
 }
 
+function feitaPositiva(entrada?: {
+  feitaBoa?: number | null;
+  feitaFraca?: number | null;
+  feitaAa?: number | null;
+  feitaA?: number | null;
+  feitaPerda?: number | null;
+} | null): boolean {
+  if (!entrada) return false;
+  return [entrada.feitaBoa, entrada.feitaFraca, entrada.feitaAa, entrada.feitaA, entrada.feitaPerda].some(
+    (valor) => (valor ?? 0) > 0,
+  );
+}
+
 function feitaDiferente(
   a: { feitaBoa?: number | null; feitaFraca?: number | null; feitaAa?: number | null; feitaA?: number | null; feitaPerda?: number | null },
   b: { feitaBoa?: number | null; feitaFraca?: number | null; feitaAa?: number | null; feitaA?: number | null; feitaPerda?: number | null },
@@ -533,9 +546,21 @@ function feitaDaEntrada(
     : null;
   const daTela = pacoteFeita(local.feitaBoa, local.feitaFraca, local.feitaAa, local.feitaA, local.feitaPerda);
   const candidata = daMemoria && !feitaVazia(daMemoria) ? daMemoria : !feitaVazia(daTela) ? daTela : null;
-  const bancoVazio = !remota || feitaVazia(remota);
-  // Tudo que este notebook já conferiu e o banco ainda não tem (ou ainda não bate com o banco).
-  if (candidata && (bancoVazio || feitaDiferente(candidata, remota ?? {}))) {
+  const bancoVazio = !remota || !feitaPositiva(remota);
+  const emEdicao = feitasInformadas.has(local.id);
+  // Edição aberta neste notebook continua valendo até gravar.
+  if (emEdicao && candidata && (bancoVazio || feitaDiferente(candidata, remota ?? {}))) {
+    editadosNestaSessao.add(local.id);
+    marcarSuja(local.id);
+    return candidata;
+  }
+  // O banco já tem a quantidade. Um zero velho deste notebook não pode apagar isso
+  // e fazer o outro mostrar "—".
+  if (remota && feitaPositiva(remota)) {
+    return pacoteFeita(remota.feitaBoa, remota.feitaFraca, remota.feitaAa, remota.feitaA, remota.feitaPerda);
+  }
+  // O banco está vazio ou zerado, e este notebook ainda tem o número digitado.
+  if (candidata && feitaPositiva(candidata)) {
     feitasInformadas.add(local.id);
     editadosNestaSessao.add(local.id);
     marcarSuja(local.id);
@@ -926,15 +951,24 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           salvou = true;
         };
         void api
-          .put(`/entradas/${tela.id}`, {
+          .put<{ ignorado?: boolean }>(`/entradas/${tela.id}`, {
             ...enviada,
             autorizacaoToken,
             feitaInformada: querFeita,
             seq: versao,
             origemSalvar: ORIGEM_SALVAR,
           })
-          .then(() => {
+          .then((resposta) => {
             invalidarSyncEmCurso();
+            if (resposta?.ignorado) {
+              if (!aindaEhEsta()) return;
+              const agora = entradasRef.current.find((item) => item.id === entrada.id);
+              if (!agora) return;
+              if (querFeita) feitasInformadas.add(agora.id);
+              marcarSuja(agora.id);
+              agendarSalvar(agora);
+              return;
+            }
             const agora = entradasRef.current.find((item) => item.id === entrada.id);
             if (!aindaEhEsta() || (agora && JSON.stringify(corpoParaGravar(agora)) !== JSON.stringify(enviada))) {
               if (agora) {

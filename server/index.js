@@ -62,6 +62,16 @@ function numero(valor) {
   return Number.isFinite(n) ? n : null;
 }
 
+const CAMPOS_FEITA = ["feitaBoa", "feitaAa", "feitaA", "feitaFraca", "feitaPerda"];
+
+function totalFeita(entrada) {
+  if (!entrada) return 0;
+  return CAMPOS_FEITA.reduce((soma, campo) => {
+    const n = numero(entrada[campo]);
+    return soma + (n != null && n > 0 ? n : 0);
+  }, 0);
+}
+
 function destinoPreenchido(destino) {
   if (
     (numero(destino?.boa) ?? 0) > 0 ||
@@ -558,6 +568,18 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     nova.feitaA = antiga.feitaA ?? null;
     nova.feitaFraca = antiga.feitaFraca ?? null;
     nova.feitaPerda = antiga.feitaPerda ?? null;
+  }
+  if (antiga && body.feitaInformada === true) {
+    for (const campo of CAMPOS_FEITA) {
+      if (numero(body[campo]) == null) nova[campo] = antiga[campo] ?? null;
+    }
+    // Zero em tudo apaga a quantidade e o outro notebook mostra "—".
+    // Não substitui um número já gravado, e não grava zero no lugar de vazio.
+    if (totalFeita(nova) === 0) {
+      for (const campo of CAMPOS_FEITA) {
+        nova[campo] = totalFeita(antiga) > 0 ? (antiga[campo] ?? null) : null;
+      }
+    }
   }
   if (antiga && !Object.prototype.hasOwnProperty.call(body, "precoPerda")) {
     nova.precoPerda = antiga.precoPerda ?? null;
