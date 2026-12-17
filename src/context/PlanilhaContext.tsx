@@ -47,6 +47,8 @@ import { toISODate } from "../utils/format";
 import { generateId } from "../utils/id";
 import { loadFromStorage, saveToStorage } from "../utils/storage";
 
+const ORIGEM_SALVAR = generateId();
+
 export type StatusBanco = "conectando" | "vivo" | "local";
 
 interface PlanilhaContextValue {
@@ -826,10 +828,14 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         const entrada = entradasRef.current.find((item) => item.id === id);
         if (!entrada || !entradaPersistivel(entrada)) continue;
         if (lerApagadas().has(entrada.id)) continue;
+        const seq = (versaoSalva.current.get(entrada.id) ?? 0) + 1;
+        versaoSalva.current.set(entrada.id, seq);
         putAoSair(`/entradas/${entrada.id}`, {
           ...corpoParaGravar(entrada),
           autorizacaoToken: tokenLiberacao(entrada.id),
           feitaInformada: feitasInformadas.has(entrada.id),
+          seq,
+          origemSalvar: ORIGEM_SALVAR,
         });
       }
       for (const id of lerPedidosSujos()) {
@@ -924,6 +930,8 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             ...enviada,
             autorizacaoToken,
             feitaInformada: querFeita,
+            seq: versao,
+            origemSalvar: ORIGEM_SALVAR,
           })
           .then(() => {
             invalidarSyncEmCurso();
@@ -956,6 +964,8 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
                   ...corpo,
                   autorizacaoToken,
                   feitaInformada: true,
+                  seq: versao,
+                  origemSalvar: ORIGEM_SALVAR,
                 });
                 if (!aindaEhEsta()) return;
                 confirmar(corpo);

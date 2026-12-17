@@ -32,12 +32,28 @@ import { rotasFiscais } from "./fiscal/rotas.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const porta = Number(process.env.PORT) || 3001;
+const ultimaGravacao = new Map();
 
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 
 function wrap(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+}
+
+const filaGravacao = new Map();
+
+function enfileirar(id, fn) {
+  const anterior = filaGravacao.get(id) ?? Promise.resolve();
+  const atual = anterior.then(fn, fn);
+  filaGravacao.set(
+    id,
+    atual.then(
+      () => {},
+      () => {},
+    ),
+  );
+  return atual;
 }
 
 function numero(valor) {
@@ -495,7 +511,19 @@ app.get("/api/planilha", ...autenticado, wrap(async (req, res) => {
 
 app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
   const { id } = req.params;
+  await enfileirar(id, async () => {
   const body = req.body ?? {};
+  const seq = Number(body.seq);
+  const origem = typeof body.origemSalvar === "string" ? body.origemSalvar.slice(0, 80) : "";
+  if (origem && Number.isFinite(seq) && seq > 0) {
+    const chave = `${id}:${origem}`;
+    const ultima = ultimaGravacao.get(chave) ?? 0;
+    if (seq < ultima) {
+      res.json({ ok: true, id, ignorado: true });
+      return;
+    }
+    ultimaGravacao.set(chave, seq);
+  }
   const antigas = await carregarEntradas();
   const antiga = antigas.find((entrada) => entrada.id === id);
   const enviarDestinos = Object.prototype.hasOwnProperty.call(body, "destinos");
@@ -700,6 +728,7 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     });
   }
   res.json({ ok: true, id });
+  });
 }));
 
 app.delete("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {

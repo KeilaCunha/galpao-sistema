@@ -1,5 +1,5 @@
 import { Check, FileDown, HardDriveDownload, Pencil } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { baixarBackup } from "../../api/http";
 import { AutorizarModal } from "../auth/AutorizarModal";
 import { CampoTravado } from "../auth/CampoTravado";
@@ -841,18 +841,32 @@ function CampoQtdFeita({
   const [textoFraca, setTextoFraca] = useState(() => numeroParaTexto(fraca));
   const [textoPerda, setTextoPerda] = useState(() => numeroParaTexto(perda));
   const [foco, setFoco] = useState<"boa" | "fraca" | "perda" | null>(null);
+  const focoRef = useRef(foco);
+  const textoBoaRef = useRef(textoBoa);
+  const textoFracaRef = useRef(textoFraca);
+  const textoPerdaRef = useRef(textoPerda);
+  focoRef.current = foco;
 
   useEffect(() => {
-    if (foco !== "boa") setTextoBoa(numeroParaTexto(boa));
-  }, [boa, foco]);
+    if (focoRef.current === "boa") return;
+    const texto = numeroParaTexto(boa);
+    textoBoaRef.current = texto;
+    setTextoBoa(texto);
+  }, [boa]);
 
   useEffect(() => {
-    if (foco !== "fraca") setTextoFraca(numeroParaTexto(fraca));
-  }, [fraca, foco]);
+    if (focoRef.current === "fraca") return;
+    const texto = numeroParaTexto(fraca);
+    textoFracaRef.current = texto;
+    setTextoFraca(texto);
+  }, [fraca]);
 
   useEffect(() => {
-    if (foco !== "perda") setTextoPerda(numeroParaTexto(perda));
-  }, [perda, foco]);
+    if (focoRef.current === "perda") return;
+    const texto = numeroParaTexto(perda);
+    textoPerdaRef.current = texto;
+    setTextoPerda(texto);
+  }, [perda]);
 
   function gravar(proximaBoa: string, proximaFraca: string) {
     const nBoa = textoParaQtd(proximaBoa);
@@ -875,10 +889,13 @@ function CampoQtdFeita({
         onFocus={() => setFoco("boa")}
         onChange={(e) => {
           const valor = soQtdDigitada(e.target.value);
+          textoBoaRef.current = valor;
           setTextoBoa(valor);
-          gravar(valor, textoFraca);
         }}
-        onBlur={() => setFoco(null)}
+        onBlur={() => {
+          setFoco(null);
+          gravar(textoBoaRef.current, textoFracaRef.current);
+        }}
       />
       <span className="text-neutral-300">+</span>
       <label className="flex items-center gap-0.5">
@@ -892,10 +909,13 @@ function CampoQtdFeita({
           onFocus={() => setFoco("fraca")}
           onChange={(e) => {
             const valor = soQtdDigitada(e.target.value);
+            textoFracaRef.current = valor;
             setTextoFraca(valor);
-            gravar(textoBoa, valor);
           }}
-          onBlur={() => setFoco(null)}
+          onBlur={() => {
+            setFoco(null);
+            gravar(textoBoaRef.current, textoFracaRef.current);
+          }}
         />
         <span className="shrink-0 text-[10px] font-extrabold uppercase text-warning-600">fr</span>
       </label>
@@ -911,10 +931,13 @@ function CampoQtdFeita({
           onFocus={() => setFoco("perda")}
           onChange={(e) => {
             const valor = soQtdDigitada(e.target.value);
+            textoPerdaRef.current = valor;
             setTextoPerda(valor);
-            onPerda(textoParaQtd(valor) ?? 0);
           }}
-          onBlur={() => setFoco(null)}
+          onBlur={() => {
+            setFoco(null);
+            onPerda(textoParaQtd(textoPerdaRef.current) ?? 0);
+          }}
         />
         <span className="shrink-0 text-[10px] font-extrabold uppercase text-danger-600">pd</span>
       </label>
@@ -934,6 +957,11 @@ function CampoQtdFeitaTomate({
   const [textoA, setTextoA] = useState(numeroParaTexto(classes.a));
   const [textoFr, setTextoFr] = useState(numeroParaTexto(classes.fr));
   const [textoPerda, setTextoPerda] = useState(numeroParaTexto(classes.perda));
+  const textoBomRef = useRef(textoBom);
+  const textoAaRef = useRef(textoAa);
+  const textoARef = useRef(textoA);
+  const textoFrRef = useRef(textoFr);
+  const textoPerdaRef = useRef(textoPerda);
   const campo =
     "h-8 w-11 rounded-md bg-transparent text-center text-sm font-semibold tabular-nums text-neutral-800 outline-none focus:bg-brand-50/70 focus:ring-2 focus:ring-brand-300";
   const gravar = (campoNome: "feitaBoa" | "feitaAa" | "feitaA" | "feitaFraca" | "feitaPerda", texto: string) => {
@@ -950,9 +978,10 @@ function CampoQtdFeitaTomate({
         aria-label="Quantidade boa"
         onChange={(e) => {
           const valor = soQtdDigitada(e.target.value);
+          textoBomRef.current = valor;
           setTextoBom(valor);
-          gravar("feitaBoa", valor);
         }}
+        onBlur={() => gravar("feitaBoa", textoBomRef.current)}
       />
       <span className="text-neutral-300">+</span>
       <label className="flex items-center gap-0.5">
@@ -965,9 +994,10 @@ function CampoQtdFeitaTomate({
           aria-label="Quantidade AA"
           onChange={(e) => {
             const valor = soQtdDigitada(e.target.value);
+            textoAaRef.current = valor;
             setTextoAa(valor);
-            gravar("feitaAa", valor);
           }}
+          onBlur={() => gravar("feitaAa", textoAaRef.current)}
         />
         <span className="text-[10px] font-extrabold text-brand-700">aa</span>
       </label>
@@ -982,9 +1012,10 @@ function CampoQtdFeitaTomate({
           aria-label="Quantidade A"
           onChange={(e) => {
             const valor = soQtdDigitada(e.target.value);
+            textoARef.current = valor;
             setTextoA(valor);
-            gravar("feitaA", valor);
           }}
+          onBlur={() => gravar("feitaA", textoARef.current)}
         />
         <span className="text-[10px] font-extrabold text-success-700">a</span>
       </label>
@@ -999,9 +1030,10 @@ function CampoQtdFeitaTomate({
           aria-label="Quantidade fraca"
           onChange={(e) => {
             const valor = soQtdDigitada(e.target.value);
+            textoFrRef.current = valor;
             setTextoFr(valor);
-            gravar("feitaFraca", valor);
           }}
+          onBlur={() => gravar("feitaFraca", textoFrRef.current)}
         />
         <span className="text-[10px] font-extrabold uppercase text-warning-600">fr</span>
       </label>
@@ -1016,9 +1048,10 @@ function CampoQtdFeitaTomate({
           aria-label="Quantidade perda"
           onChange={(e) => {
             const valor = soQtdDigitada(e.target.value);
+            textoPerdaRef.current = valor;
             setTextoPerda(valor);
-            gravar("feitaPerda", valor);
           }}
+          onBlur={() => gravar("feitaPerda", textoPerdaRef.current)}
         />
         <span className="text-[10px] font-extrabold uppercase text-danger-600">pd</span>
       </label>
