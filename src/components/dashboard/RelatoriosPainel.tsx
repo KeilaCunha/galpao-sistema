@@ -24,7 +24,13 @@ import {
 } from "../../utils/destino";
 import { formatDate, formatPreco, parsePreco, toISODate } from "../../utils/format";
 import { aoTeclarPreco } from "../../utils/precoTecla";
-import { montarRelatorioFornecedor, montarRelatorioOperacao, montarRelatorioSobra, type LinhaFornecedor } from "../../utils/relatorio";
+import {
+  montarRelatorioFornecedor,
+  montarRelatorioOperacao,
+  montarRelatorioSobra,
+  type LinhaFornecedor,
+  type RelatorioFornecedor,
+} from "../../utils/relatorio";
 import { imprimirRelatorioFornecedor, imprimirRelatorioOperacao, imprimirRelatorioSobra } from "../../utils/relatorioPdf";
 import { Autocomplete } from "../ui/Autocomplete";
 import { Button } from "../ui/Button";
@@ -32,6 +38,75 @@ import { DatePicker } from "../ui/DatePicker";
 import { DestinoChips } from "./DestinoChips";
 
 type TipoRelatorio = "operacao" | "fornecedor" | "sobra";
+
+/** Número digitado só para imprimir. Não volta para a folha do dia. */
+type AjusteImpressao = Partial<
+  Pick<
+    LinhaFornecedor,
+    | "feitaBoa"
+    | "feitaFraca"
+    | "feitaAa"
+    | "feitaA"
+    | "feitaPerda"
+    | "rendimentoExtra"
+    | "preco"
+    | "precoFraco"
+    | "precoAa"
+    | "precoA"
+    | "precoPerda"
+  >
+>;
+
+const CHAVE_AJUSTE_IMPRESSAO = "relatorio-impressao-v1";
+
+function lerAjustesImpressao(): Record<string, AjusteImpressao> {
+  try {
+    const bruto = sessionStorage.getItem(CHAVE_AJUSTE_IMPRESSAO);
+    if (!bruto) return {};
+    const lido = JSON.parse(bruto) as unknown;
+    if (!lido || typeof lido !== "object" || Array.isArray(lido)) return {};
+    return lido as Record<string, AjusteImpressao>;
+  } catch {
+    return {};
+  }
+}
+function aplicarAjustesImpressao(
+  relatorio: RelatorioFornecedor,
+  ajustes: Record<string, AjusteImpressao>,
+): RelatorioFornecedor {
+  if (Object.keys(ajustes).length === 0) return relatorio;
+  const grupos = relatorio.grupos.map((grupo) => {
+    let mudou = false;
+    const linhas = grupo.linhas.map((linha) => {
+      const ajuste = ajustes[linha.id];
+      if (!ajuste) return linha;
+      mudou = true;
+      return { ...linha, ...ajuste };
+    });
+    if (!mudou) return grupo;
+    let boa = 0;
+    let fraca = 0;
+    let perda = 0;
+    for (const linha of linhas) {
+      const resumo = resumoQtdFeita({
+        mercadoria: linha.mercadoria,
+        destinos: linha.destinosFeito,
+        qtd: linha.veio,
+        feitaBoa: linha.feitaBoa,
+        feitaAa: linha.feitaAa,
+        feitaA: linha.feitaA,
+        feitaFraca: linha.feitaFraca,
+        feitaPerda: linha.feitaPerda,
+        rendimentoExtra: linha.rendimentoExtra,
+      });
+      boa += resumo.boa;
+      fraca += resumo.fraca;
+      perda += resumo.perda;
+    }
+    return { ...grupo, linhas, boa, fraca, perda };
+  });
+  return { ...relatorio, grupos };
+}
 
 export function RelatoriosPainel({ dia }: { dia: string }) {
   const { entradas, usandoBanco, atualizarAgora } = usePlanilha();
@@ -43,6 +118,7 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
   const [de, setDe] = useState(dia);
   const [ate, setAte] = useState(dia);
   const [fornecedorSel, setFornecedorSel] = useState("");
+  const [ajustesImpressao, setAjustesImpressao] = useState<Record<string, AjusteImpressao>>(lerAjustesImpressao);
 
   const inicio = de <= ate ? de : ate;
   const fim = de <= ate ? ate : de;
@@ -66,9 +142,17 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
     [entradasFiltradas, inicio, fim],
   );
   const fornecedor = useMemo(
-    () => montarRelatorioFornecedor(entradasFiltradas, inicio, fim),
-    [entradasFiltradas, inicio, fim],
+    () => aplicarAjustesImpressao(montarRelatorioFornecedor(entradasFiltradas, inicio, fim), ajustesImpressao),
+    [entradasFiltradas, inicio, fim, ajustesImpressao],
   );
+
+  function ajustarImpressao(id: string, patch: AjusteImpressao) {
+    setAjustesImpressao((prev) => {
+      const proximo = { ...prev, [id]: { ...prev[id], ...patch } };
+      sessionStorage.setItem(CHAVE_AJUSTE_IMPRESSAO, JSON.stringify(proximo));
+      return proximo;
+    });
+  }
   const sobra = useMemo(
     () => montarRelatorioSobra(entradasFiltradas, ate, fornecedorSel || undefined),
     [entradasFiltradas, ate, fornecedorSel],
@@ -141,7 +225,11 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
                         (entrada) => (entrada.produtor.trim() || "Sem fornecedor").toLowerCase() === alvo,
                       );
                   if (tipo === "operacao") imprimirRelatorioOperacao(montarRelatorioOperacao(lista, inicio, fim));
-                  else if (tipo === "fornecedor") imprimirRelatorioFornecedor(montarRelatorioFornecedor(lista, inicio, fim));
+                  else if (tipo === "fornecedor") {
+                    imprimirRelatorioFornecedor(
+                      aplicarAjustesImpressao(montarRelatorioFornecedor(lista, inicio, fim), ajustesImpressao),
+                    );
+                  }
                   else imprimirRelatorioSobra(montarRelatorioSobra(lista, ate, fornecedorSel || undefined));
                 } finally {
                   setGerando(false);
@@ -222,7 +310,7 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
       {tipo === "operacao" ? (
         <PreviewOperacao relatorio={operacao} />
       ) : tipo === "fornecedor" ? (
-        <PreviewFornecedor relatorio={fornecedor} nome={fornecedorSel} />
+        <PreviewFornecedor relatorio={fornecedor} nome={fornecedorSel} onAjustar={ajustarImpressao} />
       ) : (
         <PreviewSobra relatorio={sobra} nome={fornecedorSel} />
       )}
@@ -306,9 +394,11 @@ function PreviewOperacao({ relatorio }: { relatorio: ReturnType<typeof montarRel
 function PreviewFornecedor({
   relatorio,
   nome,
+  onAjustar,
 }: {
   relatorio: ReturnType<typeof montarRelatorioFornecedor>;
   nome: string;
+  onAjustar: (id: string, patch: AjusteImpressao) => void;
 }) {
   const { updateEntrada, entradaGravada } = usePlanilha();
   const { usuario, travas, modoLivre, estaLiberado } = useAuth();
@@ -423,7 +513,7 @@ function PreviewFornecedor({
                         podeEditar={podeEditarFeita && !linha.vendaDaSobra}
                         onEditar={() => setEditandoFeitaId(linha.id)}
                         onPronto={() => setEditandoFeitaId(null)}
-                        onGravar={(patch) => updateEntrada(linha.id, patch)}
+                        onGravar={(patch) => onAjustar(linha.id, patch)}
                       />
                     </td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left">
@@ -448,11 +538,11 @@ function PreviewFornecedor({
                           precoA={linha.precoA}
                           precoFraco={linha.precoFraco}
                           precoPerda={linha.precoPerda}
-                          onPreco={(preco) => updateEntrada(linha.id, { preco })}
-                          onPrecoAa={(precoAa) => updateEntrada(linha.id, { precoAa })}
-                          onPrecoA={(precoA) => updateEntrada(linha.id, { precoA })}
-                          onPrecoFraco={(precoFraco) => updateEntrada(linha.id, { precoFraco })}
-                          onPrecoPerda={(precoPerda) => updateEntrada(linha.id, { precoPerda })}
+                          onPreco={(preco) => onAjustar(linha.id, { preco })}
+                          onPrecoAa={(precoAa) => onAjustar(linha.id, { precoAa })}
+                          onPrecoA={(precoA) => onAjustar(linha.id, { precoA })}
+                          onPrecoFraco={(precoFraco) => onAjustar(linha.id, { precoFraco })}
+                          onPrecoPerda={(precoPerda) => onAjustar(linha.id, { precoPerda })}
                         />
                       </CampoTravado>
                     </td>
