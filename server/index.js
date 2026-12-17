@@ -496,7 +496,12 @@ app.get("/api/planilha", ...autenticado, wrap(async (req, res) => {
 app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
   const { id } = req.params;
   const body = req.body ?? {};
-  let destinos = Array.isArray(body.destinos) ? body.destinos.filter(destinoPreenchido) : [];
+  const antigas = await carregarEntradas();
+  const antiga = antigas.find((entrada) => entrada.id === id);
+  const enviarDestinos = Object.prototype.hasOwnProperty.call(body, "destinos");
+  let destinos = enviarDestinos
+    ? (Array.isArray(body.destinos) ? body.destinos.filter(destinoPreenchido) : [])
+    : (Array.isArray(antiga?.destinos) ? antiga.destinos : []);
   const nova = {
     id,
     data: isoData(body.data),
@@ -519,8 +524,6 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     tipoCaixa: String(body.tipoCaixa ?? "").trim(),
     destinos,
   };
-  const antigas = await carregarEntradas();
-  const antiga = antigas.find((entrada) => entrada.id === id);
   if (antiga && body.feitaInformada !== true) {
     nova.feitaBoa = antiga.feitaBoa ?? null;
     nova.feitaAa = antiga.feitaAa ?? null;
@@ -662,28 +665,31 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
         Boolean(nova.pago),
       ],
     );
-    await cliente.query("DELETE FROM destinos WHERE entrada_id = $1", [id]);
-    for (const destino of destinos) {
-      if (!destino?.id || !destinoPreenchido(destino)) continue;
-      await cliente.query(
-        `INSERT INTO destinos (id, entrada_id, cliente, tipo, data, origem, boa, fraca, perda, motivo, saida_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          destino.id,
-          id,
-          destino.cliente ?? "",
-          destino.tipo ?? "",
-          isoData(destino.data),
-          destino.origem === "estoque" ? "estoque" : "folha",
-          numero(destino.boa),
-          numero(destino.fraca),
-          numero(destino.perda),
-          destino.motivo ?? null,
-          destino.saidaId ?? null,
-        ],
-      );
+    if (enviarDestinos) {
+      await cliente.query("DELETE FROM destinos WHERE entrada_id = $1", [id]);
+      for (const destino of destinos) {
+        if (!destino?.id || !destinoPreenchido(destino)) continue;
+        await cliente.query(
+          `INSERT INTO destinos (id, entrada_id, cliente, tipo, data, origem, boa, fraca, perda, motivo, saida_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          [
+            destino.id,
+            id,
+            destino.cliente ?? "",
+            destino.tipo ?? "",
+            isoData(destino.data),
+            destino.origem === "estoque" ? "estoque" : "folha",
+            numero(destino.boa),
+            numero(destino.fraca),
+            numero(destino.perda),
+            destino.motivo ?? null,
+            destino.saidaId ?? null,
+          ],
+        );
+      }
     }
   });
+  await tocarVersao();
   if (mudancas.length && req.usuario) {
     await gravarAuditoria({
       usuario: req.usuario,

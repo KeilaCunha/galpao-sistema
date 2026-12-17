@@ -62,6 +62,7 @@ export interface LinhaFornecedor {
   feitaA?: number | null;
   feitaFraca?: number | null;
   feitaPerda?: number | null;
+  pago?: boolean;
 }
 
 export function valorPagarFornecedor(
@@ -294,6 +295,7 @@ export function montarRelatorioFornecedor(
       feitaA: entrada.feitaA,
       feitaFraca: entrada.feitaFraca,
       feitaPerda: entrada.feitaPerda,
+      pago: Boolean(entrada.pago),
     };
     const grupo = grupos.get(produtor) ?? {
       produtor,

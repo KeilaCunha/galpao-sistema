@@ -95,6 +95,9 @@ const LINHAS_DESTINO_PADRAO = 6;
 const CHAVE_VISTA = "folha-vista-v1";
 const CHAVE_SUJA = "folha-suja-v1";
 const CHAVE_PEDIDO_SUJO = "pedido-sujo-v1";
+const CHAVE_APAGADAS = "folha-apagadas-v1";
+const CHAVE_CRIADAS = "folha-criadas-v1";
+const CHAVE_DESTINOS = "folha-destinos-alterados-v1";
 
 type FolhaVista = { entradas?: EntradaLancamento[]; pedidos?: PedidoCliente[] };
 
@@ -122,6 +125,75 @@ function limparSuja(id: string) {
   const lista = lerSujas().filter((item) => item !== id);
   if (lista.length !== lerSujas().length) saveToStorage(CHAVE_SUJA, lista);
 }
+
+function lerListaSessao(chave: string): string[] {
+  try {
+    const bruto = sessionStorage.getItem(chave);
+    const lista = bruto ? JSON.parse(bruto) : [];
+    return Array.isArray(lista) ? lista.filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarListaSessao(chave: string, ids: Set<string>) {
+  try {
+    sessionStorage.setItem(chave, JSON.stringify([...ids]));
+  } catch {
+    /* a aba segue com a cópia em memória */
+  }
+}
+
+const criadasNestaAba = new Set<string>(lerListaSessao(CHAVE_CRIADAS));
+const destinosAlterados = new Set<string>(lerListaSessao(CHAVE_DESTINOS));
+
+function marcarCriada(id: string) {
+  criadasNestaAba.add(id);
+  guardarListaSessao(CHAVE_CRIADAS, criadasNestaAba);
+}
+
+function esquecerCriada(id: string) {
+  if (!criadasNestaAba.delete(id)) return;
+  guardarListaSessao(CHAVE_CRIADAS, criadasNestaAba);
+}
+
+function lerApagadas(): Set<string> {
+  const lista = loadFromStorage<string[]>(CHAVE_APAGADAS, []);
+  return new Set(Array.isArray(lista) ? lista.filter((item) => typeof item === "string") : []);
+}
+
+function marcarApagada(id: string) {
+  const lista = [...lerApagadas(), id];
+  saveToStorage(CHAVE_APAGADAS, lista.slice(-400));
+}
+
+function esquecerApagada(id: string) {
+  saveToStorage(CHAVE_APAGADAS, [...lerApagadas()].filter((item) => item !== id));
+}
+
+function marcarDestinosAlterados(id: string) {
+  destinosAlterados.add(id);
+  guardarListaSessao(CHAVE_DESTINOS, destinosAlterados);
+}
+
+function limparDestinosAlterados(id: string) {
+  if (!destinosAlterados.delete(id)) return;
+  guardarListaSessao(CHAVE_DESTINOS, destinosAlterados);
+}
+
+/** Destino editado nesta aba e ainda não gravado. O resto não reenvia a lista. */
+function limparDestinosJaGravados() {
+  const sujas = new Set(lerSujas());
+  let mudou = false;
+  for (const id of destinosAlterados) {
+    if (sujas.has(id)) continue;
+    destinosAlterados.delete(id);
+    mudou = true;
+  }
+  if (mudou) guardarListaSessao(CHAVE_DESTINOS, destinosAlterados);
+}
+
+limparDestinosJaGravados();
 
 /** Linha que esta tela está digitando agora. O resto acompanha o banco, mesmo se ficou suja de outra vez. */
 function idsQueATelaSegura(): Set<string> {
@@ -263,6 +335,15 @@ function destinoEnviavel(destino: DestinoEntrada): boolean {
 
 function paraApi(entrada: EntradaLancamento): EntradaLancamento {
   return { ...entrada, destinos: (entrada.destinos ?? []).filter(destinoEnviavel) };
+}
+
+/** Sem a chave `destinos`, o banco mantém a lista que já está gravada. */
+function corpoParaGravar(entrada: EntradaLancamento): EntradaLancamento {
+  const enviada = paraApi(entrada);
+  if (destinosAlterados.has(entrada.id)) return enviada;
+  const resto = { ...enviada };
+  delete resto.destinos;
+  return resto;
 }
 
 function completarLinhasVazias(
@@ -462,6 +543,18 @@ function feitaDaEntrada(
   return pacoteFeita(remota.feitaBoa, remota.feitaFraca, remota.feitaAa, remota.feitaA, remota.feitaPerda);
 }
 
+function protegerAusentes(local: EntradaLancamento[], idsBanco: Set<string>, prioridade: Set<string>) {
+  for (const entrada of local) {
+    if (idsBanco.has(entrada.id) || !entradaPersistivel(entrada)) continue;
+    if (lerApagadas().has(entrada.id) || !criadasNestaAba.has(entrada.id)) {
+      limparSuja(entrada.id);
+      continue;
+    }
+    prioridade.add(entrada.id);
+    marcarSuja(entrada.id);
+  }
+}
+
 function mesclarEntradas(
   local: EntradaLancamento[],
   remoto: EntradaLancamento[],
@@ -476,28 +569,44 @@ function mesclarEntradas(
   const sujas = new Set(lerSujas());
 
   for (const entrada of local) {
+    if (lerApagadas().has(entrada.id)) {
+      limparSuja(entrada.id);
+      continue;
+    }
     if (pendentes.has(entrada.id)) {
       const remota = remotoPorId.get(entrada.id);
       const editandoFeitaAqui = feitasInformadas.has(entrada.id);
-      resultado.push(
+      const base =
         remota && !editandoFeitaAqui
           ? { ...entrada, ...feitaDaEntrada(entrada, remota, feitaGuardadas, sujas) }
-          : entrada,
+          : entrada;
+      resultado.push(
+        remota && !destinosAlterados.has(entrada.id)
+          ? { ...base, destinos: mesclarDestinos(entrada.destinos ?? [], remota.destinos ?? []) }
+          : base,
       );
       vistos.add(entrada.id);
       continue;
     }
     const remota = remotoPorId.get(entrada.id);
     if (remota) {
+      esquecerCriada(entrada.id);
       resultado.push({
         ...remota,
         pago: pagoDaEntrada(entrada, remota),
         observacao: obsDaEntrada(entrada, remota, obsGuardadas, sujas),
         tipoCaixa: tipoCaixaGuardado(entrada, remota, tipoGuardadas, sujas),
-        destinos: mesclarDestinos(entrada.destinos ?? [], remota.destinos ?? []),
+        destinos: destinosAlterados.has(entrada.id)
+          ? (entrada.destinos ?? [])
+          : mesclarDestinos(entrada.destinos ?? [], remota.destinos ?? []),
         ...feitaDaEntrada(entrada, remota, feitaGuardadas, sujas),
       });
       vistos.add(entrada.id);
+      continue;
+    }
+    if (entradaPersistivel(entrada) && !criadasNestaAba.has(entrada.id)) {
+      limparSuja(entrada.id);
+      limparDestinosAlterados(entrada.id);
       continue;
     }
     resultado.push(entrada);
@@ -506,7 +615,7 @@ function mesclarEntradas(
   }
 
   for (const entrada of remoto) {
-    if (vistos.has(entrada.id) || pendentes.has(entrada.id)) continue;
+    if (lerApagadas().has(entrada.id) || vistos.has(entrada.id) || pendentes.has(entrada.id)) continue;
     resultado.push({
       ...entrada,
       pago: Boolean(entrada.pago),
@@ -614,12 +723,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           setEntradas((local) => {
             const prioridade = idsQueATelaSegura();
             const idsBanco = new Set(doBanco.map((entrada) => entrada.id));
-            for (const entrada of local) {
-              if (!idsBanco.has(entrada.id) && entradaPersistivel(entrada)) {
-                prioridade.add(entrada.id);
-                marcarSuja(entrada.id);
-              }
-            }
+            protegerAusentes(local, idsBanco, prioridade);
             const mesclada = completarLinhasVazias(mesclarEntradas(local, doBanco, prioridade), toISODate());
             const porId = new Map(doBanco.map((entrada) => [entrada.id, entrada]));
             for (const entrada of mesclada) {
@@ -650,12 +754,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   function aplicarPacote(pacote: PacoteSync) {
     const prioridade = idsQueATelaSegura();
     const idsBanco = new Set(pacote.entradas.map((entrada) => entrada.id));
-    for (const entrada of entradasRef.current) {
-      if (!idsBanco.has(entrada.id) && entradaPersistivel(entrada)) {
-        prioridade.add(entrada.id);
-        marcarSuja(entrada.id);
-      }
-    }
+    protegerAusentes(entradasRef.current, idsBanco, prioridade);
     const mesclada = mesclarEntradas(entradasRef.current, pacote.entradas, prioridade);
     entradasRef.current = mesclada;
     setEntradas(mesclada);
@@ -719,11 +818,16 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     const aoSair = () => {
       guardarVista(entradasRef.current, pedidosRef.current);
       if (!bancoRef.current) return;
-      for (const id of new Set([...lerSujas(), ...feitasInformadas])) {
+      const idsSair = new Set<string>([...feitasInformadas, ...destinosAlterados, ...criadasNestaAba]);
+      for (const id of editadosNestaSessao) {
+        if (lerSujas().includes(id)) idsSair.add(id);
+      }
+      for (const id of idsSair) {
         const entrada = entradasRef.current.find((item) => item.id === id);
         if (!entrada || !entradaPersistivel(entrada)) continue;
+        if (lerApagadas().has(entrada.id)) continue;
         putAoSair(`/entradas/${entrada.id}`, {
-          ...paraApi(entrada),
+          ...corpoParaGravar(entrada),
           autorizacaoToken: tokenLiberacao(entrada.id),
           feitaInformada: feitasInformadas.has(entrada.id),
         });
@@ -798,7 +902,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           limparPendente(tela.id);
           return;
         }
-        const enviada = paraApi(tela);
+        const enviada = corpoParaGravar(tela);
         const autorizacaoToken = tokenLiberacao(tela.id);
         const querFeita = feitasInformadas.has(tela.id);
         let salvou = false;
@@ -806,6 +910,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           feitasInformadas.delete(entrada.id);
           editadosNestaSessao.delete(entrada.id);
           reenvioFeita.delete(entrada.id);
+          limparDestinosAlterados(entrada.id);
           limparSuja(entrada.id);
           if (autorizacaoToken) {
             consumirLiberacao(entrada.id);
@@ -823,7 +928,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           .then(() => {
             invalidarSyncEmCurso();
             const agora = entradasRef.current.find((item) => item.id === entrada.id);
-            if (!aindaEhEsta() || (agora && JSON.stringify(paraApi(agora)) !== JSON.stringify(enviada))) {
+            if (!aindaEhEsta() || (agora && JSON.stringify(corpoParaGravar(agora)) !== JSON.stringify(enviada))) {
               if (agora) {
                 marcarSuja(agora.id);
                 agendarSalvar(agora);
@@ -837,7 +942,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             const base = gravadasRef.current[tela.id];
             if (erro instanceof ErroApi && erro.status === 403 && querFeita && base && !reenvioFeita.has(tela.id)) {
               reenvioFeita.add(tela.id);
-              const corpo: EntradaLancamento = {
+              const corpo = corpoParaGravar({
                 ...base,
                 feitaBoa: tela.feitaBoa ?? null,
                 feitaFraca: tela.feitaFraca ?? null,
@@ -845,7 +950,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
                 feitaA: tela.feitaA ?? null,
                 feitaPerda: tela.feitaPerda ?? null,
                 rendimentoExtra: tela.rendimentoExtra ?? base.rendimentoExtra,
-              };
+              });
               try {
                 await api.put(`/entradas/${tela.id}`, {
                   ...corpo,
@@ -853,7 +958,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
                   feitaInformada: true,
                 });
                 if (!aindaEhEsta()) return;
-                confirmar(paraApi(corpo));
+                confirmar(corpo);
                 return;
               } catch (deNovo) {
                 if (deNovo instanceof ErroApi && (deNovo.status === 401 || deNovo.status === 403 || deNovo.status === 400)) {
@@ -863,6 +968,19 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
               }
             }
             if (erro instanceof ErroApi && (erro.status === 401 || erro.status === 403 || erro.status === 400)) {
+              if (erro.status === 403 && destinosAlterados.has(tela.id)) {
+                limparDestinosAlterados(tela.id);
+                limparSuja(tela.id);
+                const guardada = gravadasRef.current[tela.id];
+                if (guardada && Array.isArray(guardada.destinos)) {
+                  const volta = entradasRef.current.map((item) =>
+                    item.id === tela.id ? { ...item, destinos: guardada.destinos ?? [] } : item,
+                  );
+                  entradasRef.current = volta;
+                  guardarVista(volta, pedidosRef.current);
+                  setEntradas(volta);
+                }
+              }
               showError(erro.message);
               return;
             }
@@ -983,6 +1101,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       addEntrada: (dados) => {
         const id = generateId("ent");
         editadosNestaSessao.add(id);
+        marcarCriada(id);
         const entrada: EntradaLancamento = { destinos: [], ...dados, id };
         publicar([...entradasRef.current, entrada], id);
         return id;
@@ -1009,9 +1128,14 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         );
       },
       removeEntrada: (id) => {
+        const eraCriada = criadasNestaAba.has(id);
         feitasInformadas.delete(id);
         editadosNestaSessao.delete(id);
         reenvioFeita.delete(id);
+        limparDestinosAlterados(id);
+        marcarApagada(id);
+        esquecerCriada(id);
+        invalidarSyncEmCurso();
         const timer = timers.current.get(id);
         if (timer) window.clearTimeout(timer);
         timers.current.delete(id);
@@ -1035,6 +1159,8 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
               });
             })
             .catch((erro) => {
+              esquecerApagada(id);
+              if (eraCriada) marcarCriada(id);
               if (snapshot) {
                 const volta = [...entradasRef.current, snapshot];
                 entradasRef.current = volta;
@@ -1047,6 +1173,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         }
       },
       addDestino: (entradaId, destino) => {
+        marcarDestinosAlterados(entradaId);
         const novo = { ...destino, id: generateId("dest") };
         publicar(
           entradasRef.current.map((entrada) =>
@@ -1058,6 +1185,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         );
       },
       updateDestino: (entradaId, destinoId, patch) => {
+        marcarDestinosAlterados(entradaId);
         publicar(
           entradasRef.current.map((entrada) =>
             entrada.id === entradaId
@@ -1237,6 +1365,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         setPrevisoes((prev) => prev.filter((item) => item.id !== id));
       },
       removeDestino: (entradaId, destinoId) => {
+        marcarDestinosAlterados(entradaId);
         publicar(
           entradasRef.current.map((entrada) =>
             entrada.id === entradaId

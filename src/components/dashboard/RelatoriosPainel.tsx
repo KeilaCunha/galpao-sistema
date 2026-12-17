@@ -1,4 +1,4 @@
-import { FileDown, HardDriveDownload } from "lucide-react";
+import { Check, FileDown, HardDriveDownload, Pencil } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { baixarBackup } from "../../api/http";
 import { AutorizarModal } from "../auth/AutorizarModal";
@@ -7,11 +7,14 @@ import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { usePlanilha } from "../../context/PlanilhaContext";
 import { useToast } from "../../context/ToastContext";
+import { ehTomate } from "../../utils/classificacao";
 import type { CampoTrava } from "../../utils/permissoes";
-import { campoTravado } from "../../utils/permissoes";
+import { campoTravado, ehResponsavel } from "../../utils/permissoes";
 import {
   calcularSobra,
+  classesFeitaTomate,
   destinosVisiveis,
+  extraDeFeita,
   partesFeitoFolha,
   partesFeitoTotais,
   qtdsPrecoDaFeita,
@@ -309,6 +312,9 @@ function PreviewFornecedor({
 }) {
   const { updateEntrada, entradaGravada } = usePlanilha();
   const { usuario, travas, modoLivre, estaLiberado } = useAuth();
+  const podeMarcarPago = ehResponsavel(usuario) || modoLivre;
+  const podeEditarFeita = ehResponsavel(usuario) || modoLivre;
+  const [editandoFeitaId, setEditandoFeitaId] = useState<string | null>(null);
   const [pedido, setPedido] = useState<{ id: string; campos: CampoTrava[] } | null>(null);
 
   function precoTravado(id: string) {
@@ -379,18 +385,43 @@ function PreviewFornecedor({
                       <td colSpan={5} className="h-0 border-t-[3px] border-neutral-900 p-0" />
                     </tr>
                   )}
-                  <tr className="border-t border-neutral-100">
+                  <tr className={`border-t border-neutral-100${linha.pago ? " bg-[#b7e6c8] dark:bg-[#1f5c38]" : ""}`}>
                     <td className="w-px whitespace-nowrap px-4 py-2.5 pr-2 text-neutral-600">
-                      <p>
-                        <span className="font-bold text-neutral-900">{formatDate(linha.data)}</span>
-                        {" · "}
-                        {linha.mercadoria}
+                      <p className="flex items-center gap-2">
+                        {podeMarcarPago && (
+                          <button
+                            type="button"
+                            aria-pressed={Boolean(linha.pago)}
+                            aria-label={linha.pago ? "Desmarcar pagamento" : "Marcar como pago"}
+                            title={linha.pago ? "Este fornecedor já foi pago. Clique para desmarcar." : "Marcar que este fornecedor já foi pago"}
+                            onClick={() => updateEntrada(linha.id, { pago: !linha.pago })}
+                            className={
+                              linha.pago
+                                ? "shrink-0 rounded-md bg-success-600 px-2 py-1 text-xs font-semibold text-white"
+                                : "shrink-0 rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs font-semibold text-neutral-600 hover:bg-neutral-100"
+                            }
+                          >
+                            Pago
+                          </button>
+                        )}
+                        <span>
+                          <span className="font-bold text-neutral-900">{formatDate(linha.data)}</span>
+                          {" · "}
+                          {linha.mercadoria}
+                        </span>
                       </p>
                       {linha.observacao ? <p className="mt-0.5 text-xs italic text-neutral-500">{linha.observacao}</p> : null}
                     </td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">{linha.veio}</td>
-                    <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left">
-                      <FeitoFolha linha={linha} />
+                    <td className="border-l border-neutral-300 px-3 py-2.5 text-left align-top">
+                      <FeitoEditavel
+                        linha={linha}
+                        editando={podeEditarFeita && editandoFeitaId === linha.id}
+                        podeEditar={podeEditarFeita}
+                        onEditar={() => setEditandoFeitaId(linha.id)}
+                        onPronto={() => setEditandoFeitaId(null)}
+                        onGravar={(patch) => updateEntrada(linha.id, patch)}
+                      />
                     </td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left">
                       <CampoTravado
@@ -673,6 +704,325 @@ function MarcacaoFeito({ partes }: { partes: ParteFeitoFolha[] }) {
         </span>
       ))}
     </>
+  );
+}
+
+function argsDaFeita(linha: LinhaFornecedor) {
+  return {
+    mercadoria: linha.mercadoria,
+    destinos: linha.destinosFeito,
+    qtd: linha.veio,
+    feitaBoa: linha.feitaBoa,
+    feitaAa: linha.feitaAa,
+    feitaA: linha.feitaA,
+    feitaFraca: linha.feitaFraca,
+    feitaPerda: linha.feitaPerda,
+    rendimentoExtra: linha.rendimentoExtra,
+  };
+}
+
+function FeitoEditavel({
+  linha,
+  editando,
+  podeEditar,
+  onEditar,
+  onPronto,
+  onGravar,
+}: {
+  linha: LinhaFornecedor;
+  editando: boolean;
+  podeEditar: boolean;
+  onEditar: () => void;
+  onPronto: () => void;
+  onGravar: (patch: {
+    feitaBoa?: number | null;
+    feitaFraca?: number | null;
+    feitaAa?: number | null;
+    feitaA?: number | null;
+    feitaPerda?: number | null;
+    rendimentoExtra?: number;
+  }) => void;
+}) {
+  if (editando) {
+    const args = argsDaFeita(linha);
+    const resumo = resumoQtdFeita(args);
+    const status = statusQtdFeita(linha.veio, resumo);
+    const sobra = calcularSobra(linha.veio, resumo);
+    return (
+      <div className="leading-tight">
+        <div className="flex items-center gap-0.5">
+          {ehTomate(linha.mercadoria) ? (
+            <CampoQtdFeitaTomate
+              classes={classesFeitaTomate(args)}
+              onChange={(campo, valor) => onGravar({ [campo]: valor })}
+            />
+          ) : (
+            <CampoQtdFeita
+              boa={linha.feitaBoa ?? resumo.boa}
+              fraca={linha.feitaFraca ?? resumo.fraca}
+              perda={linha.feitaPerda ?? resumo.perda}
+              onChange={(boa, fraca) => {
+                const extra = extraDeFeita(linha.veio, linha.destinosFeito, boa, fraca);
+                onGravar({
+                  feitaBoa: boa,
+                  feitaFraca: fraca,
+                  rendimentoExtra: extra || undefined,
+                });
+              }}
+              onPerda={(feitaPerda) => onGravar({ feitaPerda })}
+            />
+          )}
+          <button
+            type="button"
+            onClick={onPronto}
+            className="rounded-md p-1 text-success-600 hover:bg-success-50"
+            title="Pronto"
+          >
+            <Check size={14} />
+          </button>
+        </div>
+        {status === "parcial" && (
+          <p className="mt-0.5 whitespace-nowrap text-xs font-medium text-danger-500">falta fazer {sobra}</p>
+        )}
+        {(status === "completo" || status === "excedente") && (
+          <p className="mt-0.5 whitespace-nowrap text-xs font-medium text-success-600">completo</p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-start gap-1">
+      <FeitoFolha linha={linha} />
+      {podeEditar && (
+        <button
+          type="button"
+          onClick={onEditar}
+          className="rounded-md p-1 text-neutral-400 hover:bg-brand-50 hover:text-brand-600"
+          title="Editar quantidade feita"
+          aria-label="Editar quantidade feita"
+        >
+          <Pencil size={12} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function numeroParaTexto(valor: number | null): string {
+  return valor == null ? "" : String(valor);
+}
+
+function textoParaQtd(texto: string): number | null {
+  const limpo = texto.trim();
+  if (limpo === "") return 0;
+  const numero = Number(limpo);
+  return Number.isFinite(numero) ? Math.max(0, numero) : null;
+}
+
+function soQtdDigitada(valor: string): string {
+  return valor.replace(/[^\d]/g, "");
+}
+
+function CampoQtdFeita({
+  boa,
+  fraca,
+  perda,
+  onChange,
+  onPerda,
+}: {
+  boa: number | null;
+  fraca: number | null;
+  perda: number | null;
+  onChange: (boa: number | null, fraca: number | null) => void;
+  onPerda: (perda: number) => void;
+}) {
+  const [textoBoa, setTextoBoa] = useState(() => numeroParaTexto(boa));
+  const [textoFraca, setTextoFraca] = useState(() => numeroParaTexto(fraca));
+  const [textoPerda, setTextoPerda] = useState(() => numeroParaTexto(perda));
+  const [foco, setFoco] = useState<"boa" | "fraca" | "perda" | null>(null);
+
+  useEffect(() => {
+    if (foco !== "boa") setTextoBoa(numeroParaTexto(boa));
+  }, [boa, foco]);
+
+  useEffect(() => {
+    if (foco !== "fraca") setTextoFraca(numeroParaTexto(fraca));
+  }, [fraca, foco]);
+
+  useEffect(() => {
+    if (foco !== "perda") setTextoPerda(numeroParaTexto(perda));
+  }, [perda, foco]);
+
+  function gravar(proximaBoa: string, proximaFraca: string) {
+    const nBoa = textoParaQtd(proximaBoa);
+    const nFraca = textoParaQtd(proximaFraca);
+    if (nBoa == null || nFraca == null) return;
+    onChange(nBoa, nFraca);
+  }
+
+  const campo =
+    "h-8 w-11 shrink-0 rounded-md bg-transparent px-1 text-center text-sm tabular-nums text-neutral-800 outline-none focus:bg-brand-50/70 focus:ring-2 focus:ring-brand-300";
+  return (
+    <div className="flex flex-nowrap items-center gap-0.5 whitespace-nowrap">
+      <input
+        inputMode="numeric"
+        className={campo}
+        value={textoBoa}
+        placeholder="0"
+        title="Feito bom"
+        aria-label="Quantidade boa"
+        onFocus={() => setFoco("boa")}
+        onChange={(e) => {
+          const valor = soQtdDigitada(e.target.value);
+          setTextoBoa(valor);
+          gravar(valor, textoFraca);
+        }}
+        onBlur={() => setFoco(null)}
+      />
+      <span className="text-neutral-300">+</span>
+      <label className="flex items-center gap-0.5">
+        <input
+          inputMode="numeric"
+          className={campo}
+          value={textoFraca}
+          placeholder="0"
+          title="Feito fraco"
+          aria-label="Quantidade fraca"
+          onFocus={() => setFoco("fraca")}
+          onChange={(e) => {
+            const valor = soQtdDigitada(e.target.value);
+            setTextoFraca(valor);
+            gravar(textoBoa, valor);
+          }}
+          onBlur={() => setFoco(null)}
+        />
+        <span className="shrink-0 text-[10px] font-extrabold uppercase text-warning-600">fr</span>
+      </label>
+      <span className="text-neutral-300">+</span>
+      <label className="flex items-center gap-0.5">
+        <input
+          inputMode="numeric"
+          className={campo}
+          value={textoPerda}
+          placeholder="0"
+          title="Perda"
+          aria-label="Quantidade perda"
+          onFocus={() => setFoco("perda")}
+          onChange={(e) => {
+            const valor = soQtdDigitada(e.target.value);
+            setTextoPerda(valor);
+            onPerda(textoParaQtd(valor) ?? 0);
+          }}
+          onBlur={() => setFoco(null)}
+        />
+        <span className="shrink-0 text-[10px] font-extrabold uppercase text-danger-600">pd</span>
+      </label>
+    </div>
+  );
+}
+
+function CampoQtdFeitaTomate({
+  classes,
+  onChange,
+}: {
+  classes: { bom: number; aa: number; a: number; fr: number; perda: number };
+  onChange: (campo: "feitaBoa" | "feitaAa" | "feitaA" | "feitaFraca" | "feitaPerda", valor: number) => void;
+}) {
+  const [textoBom, setTextoBom] = useState(numeroParaTexto(classes.bom));
+  const [textoAa, setTextoAa] = useState(numeroParaTexto(classes.aa));
+  const [textoA, setTextoA] = useState(numeroParaTexto(classes.a));
+  const [textoFr, setTextoFr] = useState(numeroParaTexto(classes.fr));
+  const [textoPerda, setTextoPerda] = useState(numeroParaTexto(classes.perda));
+  const campo =
+    "h-8 w-11 rounded-md bg-transparent text-center text-sm font-semibold tabular-nums text-neutral-800 outline-none focus:bg-brand-50/70 focus:ring-2 focus:ring-brand-300";
+  const gravar = (campoNome: "feitaBoa" | "feitaAa" | "feitaA" | "feitaFraca" | "feitaPerda", texto: string) => {
+    onChange(campoNome, textoParaQtd(texto) ?? 0);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <input
+        inputMode="numeric"
+        className={campo}
+        value={textoBom}
+        placeholder="0"
+        title="Feito bom"
+        aria-label="Quantidade boa"
+        onChange={(e) => {
+          const valor = soQtdDigitada(e.target.value);
+          setTextoBom(valor);
+          gravar("feitaBoa", valor);
+        }}
+      />
+      <span className="text-neutral-300">+</span>
+      <label className="flex items-center gap-0.5">
+        <input
+          inputMode="numeric"
+          className={campo}
+          value={textoAa}
+          placeholder="0"
+          title="Feito AA"
+          aria-label="Quantidade AA"
+          onChange={(e) => {
+            const valor = soQtdDigitada(e.target.value);
+            setTextoAa(valor);
+            gravar("feitaAa", valor);
+          }}
+        />
+        <span className="text-[10px] font-extrabold text-brand-700">aa</span>
+      </label>
+      <span className="text-neutral-300">+</span>
+      <label className="flex items-center gap-0.5">
+        <input
+          inputMode="numeric"
+          className={campo}
+          value={textoA}
+          placeholder="0"
+          title="Feito A"
+          aria-label="Quantidade A"
+          onChange={(e) => {
+            const valor = soQtdDigitada(e.target.value);
+            setTextoA(valor);
+            gravar("feitaA", valor);
+          }}
+        />
+        <span className="text-[10px] font-extrabold text-success-700">a</span>
+      </label>
+      <span className="text-neutral-300">+</span>
+      <label className="flex items-center gap-0.5">
+        <input
+          inputMode="numeric"
+          className={campo}
+          value={textoFr}
+          placeholder="0"
+          title="Feito fraco"
+          aria-label="Quantidade fraca"
+          onChange={(e) => {
+            const valor = soQtdDigitada(e.target.value);
+            setTextoFr(valor);
+            gravar("feitaFraca", valor);
+          }}
+        />
+        <span className="text-[10px] font-extrabold uppercase text-warning-600">fr</span>
+      </label>
+      <span className="text-neutral-300">+</span>
+      <label className="flex items-center gap-0.5">
+        <input
+          inputMode="numeric"
+          className={campo}
+          value={textoPerda}
+          placeholder="0"
+          title="Perda"
+          aria-label="Quantidade perda"
+          onChange={(e) => {
+            const valor = soQtdDigitada(e.target.value);
+            setTextoPerda(valor);
+            gravar("feitaPerda", valor);
+          }}
+        />
+        <span className="text-[10px] font-extrabold uppercase text-danger-600">pd</span>
+      </label>
+    </div>
   );
 }
 
