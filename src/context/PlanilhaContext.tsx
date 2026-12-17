@@ -100,6 +100,7 @@ const CHAVE_PEDIDO_SUJO = "pedido-sujo-v1";
 const CHAVE_APAGADAS = "folha-apagadas-v1";
 const CHAVE_CRIADAS = "folha-criadas-v1";
 const CHAVE_DESTINOS = "folha-destinos-alterados-v1";
+const CHAVE_FEITA_ABA = "folha-feita-nesta-aba-v1";
 
 type FolhaVista = { entradas?: EntradaLancamento[]; pedidos?: PedidoCliente[] };
 
@@ -148,6 +149,7 @@ function guardarListaSessao(chave: string, ids: Set<string>) {
 
 const criadasNestaAba = new Set<string>(lerListaSessao(CHAVE_CRIADAS));
 const destinosAlterados = new Set<string>(lerListaSessao(CHAVE_DESTINOS));
+const feitaNestaAba = new Set<string>(lerListaSessao(CHAVE_FEITA_ABA));
 
 function marcarCriada(id: string) {
   criadasNestaAba.add(id);
@@ -157,6 +159,16 @@ function marcarCriada(id: string) {
 function esquecerCriada(id: string) {
   if (!criadasNestaAba.delete(id)) return;
   guardarListaSessao(CHAVE_CRIADAS, criadasNestaAba);
+}
+
+function marcarFeitaNestaAba(id: string) {
+  feitaNestaAba.add(id);
+  guardarListaSessao(CHAVE_FEITA_ABA, feitaNestaAba);
+}
+
+function limparFeitaNestaAba(id: string) {
+  if (!feitaNestaAba.delete(id)) return;
+  guardarListaSessao(CHAVE_FEITA_ABA, feitaNestaAba);
 }
 
 function lerApagadas(): Set<string> {
@@ -228,14 +240,20 @@ function idsComPrioridadePedido(): Set<string> {
 }
 
 function anotacaoDiverge(local: EntradaLancamento, remota: EntradaLancamento): boolean {
-  return (
+  if (
     (local.observacao ?? "").trim() !== (remota.observacao ?? "").trim() ||
+    (local.tipoCaixa ?? "").trim() !== (remota.tipoCaixa ?? "").trim()
+  ) {
+    return true;
+  }
+  // Quantidade feita de outro computador não volta para o banco. Só regrava a que esta aba digitou.
+  if (!feitasInformadas.has(local.id)) return false;
+  return (
     (local.feitaBoa ?? null) !== (remota.feitaBoa ?? null) ||
     (local.feitaAa ?? null) !== (remota.feitaAa ?? null) ||
     (local.feitaA ?? null) !== (remota.feitaA ?? null) ||
     (local.feitaFraca ?? null) !== (remota.feitaFraca ?? null) ||
-    (local.feitaPerda ?? null) !== (remota.feitaPerda ?? null) ||
-    (local.tipoCaixa ?? "").trim() !== (remota.tipoCaixa ?? "").trim()
+    (local.feitaPerda ?? null) !== (remota.feitaPerda ?? null)
   );
 }
 
@@ -554,13 +572,16 @@ function feitaDaEntrada(
     marcarSuja(local.id);
     return candidata;
   }
-  // O banco já tem a quantidade. Um zero velho deste notebook não pode apagar isso
-  // e fazer o outro mostrar "—".
+  // O banco já tem a quantidade. O número velho deste notebook não pode cobrir o que o outro gravou.
   if (remota && feitaPositiva(remota)) {
+    if (!emEdicao && daMemoria && feitaDiferente(daMemoria, remota)) {
+      lembrarFeita(local.id, null, null, null, null, null);
+      limparFeitaNestaAba(local.id);
+    }
     return pacoteFeita(remota.feitaBoa, remota.feitaFraca, remota.feitaAa, remota.feitaA, remota.feitaPerda);
   }
-  // O banco está vazio ou zerado, e este notebook ainda tem o número digitado.
-  if (candidata && feitaPositiva(candidata)) {
+  // Banco vazio: só a aba que digitou agora pode devolver o número. A memória dos outros fica de fora.
+  if (candidata && feitaPositiva(candidata) && feitaNestaAba.has(local.id)) {
     feitasInformadas.add(local.id);
     editadosNestaSessao.add(local.id);
     marcarSuja(local.id);
@@ -568,6 +589,15 @@ function feitaDaEntrada(
   }
   if (!remota) return {};
   return pacoteFeita(remota.feitaBoa, remota.feitaFraca, remota.feitaAa, remota.feitaA, remota.feitaPerda);
+}
+
+function soltarFeitaRecusada(id: string) {
+  feitasInformadas.delete(id);
+  editadosNestaSessao.delete(id);
+  limparFeitaNestaAba(id);
+  limparSuja(id);
+  limparPendente(id);
+  lembrarFeita(id, null, null, null, null, null);
 }
 
 function protegerAusentes(local: EntradaLancamento[], idsBanco: Set<string>, prioridade: Set<string>) {
@@ -717,6 +747,17 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   pedidosRef.current = pedidos;
   previsoesRef.current = previsoes;
   gravadasRef.current = gravadas;
+
+  function baseFeita(id: string) {
+    const gravada = gravadasRef.current[id];
+    return {
+      feitaBoa: gravada?.feitaBoa ?? null,
+      feitaFraca: gravada?.feitaFraca ?? null,
+      feitaAa: gravada?.feitaAa ?? null,
+      feitaA: gravada?.feitaA ?? null,
+      feitaPerda: gravada?.feitaPerda ?? null,
+    };
+  }
   const usandoBanco = statusBanco === "vivo";
 
   function registrarGravadas(lista: EntradaLancamento[]) {
@@ -855,10 +896,12 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         if (lerApagadas().has(entrada.id)) continue;
         const seq = (versaoSalva.current.get(entrada.id) ?? 0) + 1;
         versaoSalva.current.set(entrada.id, seq);
+        const informaFeita = feitasInformadas.has(entrada.id);
         putAoSair(`/entradas/${entrada.id}`, {
           ...corpoParaGravar(entrada),
           autorizacaoToken: tokenLiberacao(entrada.id),
-          feitaInformada: feitasInformadas.has(entrada.id),
+          feitaInformada: informaFeita,
+          ...(informaFeita ? { feitaBase: baseFeita(entrada.id) } : {}),
           seq,
           origemSalvar: ORIGEM_SALVAR,
         });
@@ -941,6 +984,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           feitasInformadas.delete(entrada.id);
           editadosNestaSessao.delete(entrada.id);
           reenvioFeita.delete(entrada.id);
+          limparFeitaNestaAba(entrada.id);
           limparDestinosAlterados(entrada.id);
           limparSuja(entrada.id);
           if (autorizacaoToken) {
@@ -951,15 +995,22 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           salvou = true;
         };
         void api
-          .put<{ ignorado?: boolean }>(`/entradas/${tela.id}`, {
+          .put<{ ignorado?: boolean; feitaMantida?: boolean }>(`/entradas/${tela.id}`, {
             ...enviada,
             autorizacaoToken,
             feitaInformada: querFeita,
+            ...(querFeita ? { feitaBase: baseFeita(tela.id) } : {}),
             seq: versao,
             origemSalvar: ORIGEM_SALVAR,
           })
           .then((resposta) => {
             invalidarSyncEmCurso();
+            if (resposta?.feitaMantida) {
+              if (!aindaEhEsta()) return;
+              soltarFeitaRecusada(entrada.id);
+              void sincronizarAgora({ forcar: true });
+              return;
+            }
             if (resposta?.ignorado) {
               if (!aindaEhEsta()) return;
               const agora = entradasRef.current.find((item) => item.id === entrada.id);
@@ -994,14 +1045,20 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
                 rendimentoExtra: tela.rendimentoExtra ?? base.rendimentoExtra,
               });
               try {
-                await api.put(`/entradas/${tela.id}`, {
+                const resposta = await api.put<{ feitaMantida?: boolean }>(`/entradas/${tela.id}`, {
                   ...corpo,
                   autorizacaoToken,
                   feitaInformada: true,
+                  feitaBase: baseFeita(tela.id),
                   seq: versao,
                   origemSalvar: ORIGEM_SALVAR,
                 });
                 if (!aindaEhEsta()) return;
+                if (resposta?.feitaMantida) {
+                  soltarFeitaRecusada(tela.id);
+                  void sincronizarAgora({ forcar: true });
+                  return;
+                }
                 confirmar(corpo);
                 return;
               } catch (deNovo) {
@@ -1156,6 +1213,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         if ("tipoCaixa" in patch) lembrarTipoCaixa(id, patch.tipoCaixa);
         if ("feitaBoa" in patch || "feitaFraca" in patch || "feitaAa" in patch || "feitaA" in patch || "feitaPerda" in patch) {
           feitasInformadas.add(id);
+          marcarFeitaNestaAba(id);
           const atual = entradasRef.current.find((entrada) => entrada.id === id);
           lembrarFeita(
             id,
@@ -1176,6 +1234,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         feitasInformadas.delete(id);
         editadosNestaSessao.delete(id);
         reenvioFeita.delete(id);
+        limparFeitaNestaAba(id);
         limparDestinosAlterados(id);
         marcarApagada(id);
         esquecerCriada(id);

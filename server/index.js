@@ -72,6 +72,10 @@ function totalFeita(entrada) {
   }, 0);
 }
 
+function feitaIgual(a, b) {
+  return CAMPOS_FEITA.every((campo) => (numero(a?.[campo]) ?? null) === (numero(b?.[campo]) ?? null));
+}
+
 function destinoPreenchido(destino) {
   if (
     (numero(destino?.boa) ?? 0) > 0 ||
@@ -569,15 +573,29 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
     nova.feitaFraca = antiga.feitaFraca ?? null;
     nova.feitaPerda = antiga.feitaPerda ?? null;
   }
+  let feitaMantida = false;
   if (antiga && body.feitaInformada === true) {
-    for (const campo of CAMPOS_FEITA) {
-      if (numero(body[campo]) == null) nova[campo] = antiga[campo] ?? null;
-    }
-    // Zero em tudo apaga a quantidade e o outro notebook mostra "—".
-    // Não substitui um número já gravado, e não grava zero no lugar de vazio.
-    if (totalFeita(nova) === 0) {
+    const base = body.feitaBase;
+    const temBase = Boolean(base) && typeof base === "object" && !Array.isArray(base);
+    const bancoPositivo = totalFeita(antiga) > 0;
+    const baseConfere = temBase && feitaIgual(base, antiga);
+    const clienteSemBase = !temBase;
+    const querTrocar = !feitaIgual(body, antiga);
+    // Sem a base que este computador viu, ou com base velha, não pisa na quantidade
+    // que outro computador já gravou. Página antiga também não apaga o número novo.
+    if (bancoPositivo && querTrocar && (clienteSemBase || !baseConfere)) {
+      for (const campo of CAMPOS_FEITA) nova[campo] = antiga[campo] ?? null;
+      feitaMantida = true;
+    } else {
       for (const campo of CAMPOS_FEITA) {
-        nova[campo] = totalFeita(antiga) > 0 ? (antiga[campo] ?? null) : null;
+        if (numero(body[campo]) == null) nova[campo] = antiga[campo] ?? null;
+      }
+      // Zero em tudo apaga a quantidade e o outro notebook mostra "—".
+      // Não substitui um número já gravado, e não grava zero no lugar de vazio.
+      if (totalFeita(nova) === 0) {
+        for (const campo of CAMPOS_FEITA) {
+          nova[campo] = totalFeita(antiga) > 0 ? (antiga[campo] ?? null) : null;
+        }
       }
     }
   }
@@ -749,7 +767,7 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
       detalhe: { mudancas, produtor: nova.produtor, mercadoria: nova.mercadoria },
     });
   }
-  res.json({ ok: true, id });
+  res.json(feitaMantida ? { ok: true, id, feitaMantida: true } : { ok: true, id });
   });
 }));
 
