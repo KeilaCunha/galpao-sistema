@@ -587,7 +587,25 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
         campoMudou(antiga ?? {}, nova, campo) &&
         !liberados.has(campo),
     );
-    if (bloqueados.length) {
+    // A qtd feita não fica presa num campo travado (nome, qtd, preço, destino).
+    // O que está travado volta do banco; a quantidade feita grava e segue para os outros.
+    if (bloqueados.length && body.feitaInformada === true && antiga) {
+      for (const campo of bloqueados) {
+        if (campo === "qtd") nova.qtd = antiga.qtd ?? 0;
+        else if (campo === "produtor") nova.produtor = antiga.produtor ?? "";
+        else if (campo === "mercadoria") nova.mercadoria = antiga.mercadoria ?? "";
+        else if (campo === "preco") {
+          nova.preco = antiga.preco ?? null;
+          nova.precoFraco = antiga.precoFraco ?? null;
+          nova.precoAa = antiga.precoAa ?? null;
+          nova.precoA = antiga.precoA ?? null;
+          nova.precoPerda = antiga.precoPerda ?? null;
+        } else if (campo === "destinos") {
+          destinos = Array.isArray(antiga.destinos) ? antiga.destinos : [];
+          nova.destinos = destinos;
+        }
+      }
+    } else if (bloqueados.length) {
       throw new FalhaAuth(403, "Esse lançamento já foi gravado. Peça a senha do responsável para alterar.");
     }
   }

@@ -123,8 +123,14 @@ function limparSuja(id: string) {
   if (lista.length !== lerSujas().length) saveToStorage(CHAVE_SUJA, lista);
 }
 
-function idsComPrioridadeLocal(): Set<string> {
-  return new Set([...idsPendentes(), ...lerSujas()]);
+/** Linha que esta tela está digitando agora. O resto acompanha o banco, mesmo se ficou suja de outra vez. */
+function idsQueATelaSegura(): Set<string> {
+  const sujas = new Set(lerSujas());
+  const segura = new Set<string>(idsPendentes());
+  for (const id of editadosNestaSessao) {
+    if (sujas.has(id)) segura.add(id);
+  }
+  return segura;
 }
 
 function lerPedidosSujos(): string[] {
@@ -312,8 +318,7 @@ function mesmosPedidos(a: PedidoCliente[], b: PedidoCliente[]): boolean {
 }
 
 function obsDaEntrada(local: EntradaLancamento, remota?: EntradaLancamento, guardadas?: Record<string, string>): string | undefined {
-  const doBanco = remota?.observacao?.trim();
-  if (doBanco) return remota?.observacao;
+  if (remota && "observacao" in remota) return remota.observacao?.trim() ? remota.observacao : undefined;
   const daTela = local.observacao?.trim();
   if (daTela) return local.observacao;
   const lembrada = guardadas?.[local.id]?.trim();
@@ -341,8 +346,7 @@ function tipoCaixaGuardado(
   remota?: EntradaLancamento,
   guardadas?: Record<string, string>,
 ): string | undefined {
-  const doBanco = remota?.tipoCaixa?.trim();
-  if (doBanco) return doBanco;
+  if (remota && "tipoCaixa" in remota) return remota.tipoCaixa?.trim() || undefined;
   const lembrada = guardadas?.[local.id]?.trim();
   if (lembrada) return lembrada;
   const daTela = local.tipoCaixa?.trim();
@@ -352,6 +356,8 @@ function tipoCaixaGuardado(
 type FeitaGuardada = { boa: number | null; fraca: number | null; aa?: number | null; a?: number | null; perda?: number | null };
 
 const feitasInformadas = new Set<string>();
+const editadosNestaSessao = new Set<string>();
+const reenvioFeita = new Set<string>();
 
 function lembrarFeita(
   id: string,
@@ -378,13 +384,14 @@ function feitaDaEntrada(
   guardadas?: Record<string, FeitaGuardada>,
 ): { feitaBoa?: number | null; feitaFraca?: number | null; feitaAa?: number | null; feitaA?: number | null; feitaPerda?: number | null } {
   const lembrada = guardadas?.[local.id];
-  const boaFracaNoBanco = remota?.feitaBoa != null || remota?.feitaFraca != null;
-  const feitaBoa = boaFracaNoBanco ? (remota?.feitaBoa ?? null) : lembrada ? lembrada.boa : (local.feitaBoa ?? null);
-  const feitaFraca = boaFracaNoBanco ? (remota?.feitaFraca ?? null) : lembrada ? lembrada.fraca : (local.feitaFraca ?? null);
-  const feitaAa = remota && "feitaAa" in remota ? (remota.feitaAa ?? null) : (lembrada?.aa ?? local.feitaAa ?? null);
-  const feitaA = remota && "feitaA" in remota ? (remota.feitaA ?? null) : (lembrada?.a ?? local.feitaA ?? null);
-  const feitaPerda = remota && "feitaPerda" in remota ? (remota.feitaPerda ?? null) : (lembrada?.perda ?? local.feitaPerda ?? null);
-  if (feitaBoa == null && feitaFraca == null && feitaAa == null && feitaA == null && feitaPerda == null) return {};
+  const doBanco = (campo: "feitaBoa" | "feitaFraca" | "feitaAa" | "feitaA" | "feitaPerda", reserva: number | null | undefined) =>
+    remota && campo in remota ? (remota[campo] ?? null) : (reserva ?? null);
+  const feitaBoa = doBanco("feitaBoa", lembrada ? lembrada.boa : local.feitaBoa);
+  const feitaFraca = doBanco("feitaFraca", lembrada ? lembrada.fraca : local.feitaFraca);
+  const feitaAa = doBanco("feitaAa", lembrada?.aa ?? local.feitaAa);
+  const feitaA = doBanco("feitaA", lembrada?.a ?? local.feitaA);
+  const feitaPerda = doBanco("feitaPerda", lembrada?.perda ?? local.feitaPerda);
+  if (!remota && feitaBoa == null && feitaFraca == null && feitaAa == null && feitaA == null && feitaPerda == null) return {};
   return { feitaBoa, feitaFraca, feitaAa, feitaA, feitaPerda };
 }
 
@@ -403,11 +410,9 @@ function mesclarEntradas(
   for (const entrada of local) {
     if (pendentes.has(entrada.id)) {
       const remota = remotoPorId.get(entrada.id);
-      const salvandoFeita =
-        idsPendentes().has(entrada.id) &&
-        (entrada.feitaBoa != null || entrada.feitaFraca != null || entrada.feitaAa != null || entrada.feitaA != null || entrada.feitaPerda != null);
+      const editandoFeitaAqui = feitasInformadas.has(entrada.id);
       resultado.push(
-        remota && !salvandoFeita
+        remota && !editandoFeitaAqui
           ? { ...entrada, ...feitaDaEntrada(entrada, remota, feitaGuardadas) }
           : entrada,
       );
@@ -539,7 +544,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         const pedidosBanco = dados.pedidos ?? [];
         if (!cancelado) {
           setEntradas((local) => {
-            const prioridade = idsComPrioridadeLocal();
+            const prioridade = idsQueATelaSegura();
             const idsBanco = new Set(doBanco.map((entrada) => entrada.id));
             for (const entrada of local) {
               if (!idsBanco.has(entrada.id) && entradaPersistivel(entrada)) {
@@ -575,7 +580,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   }, []);
 
   function aplicarPacote(pacote: PacoteSync) {
-    const prioridade = idsComPrioridadeLocal();
+    const prioridade = idsQueATelaSegura();
     const idsBanco = new Set(pacote.entradas.map((entrada) => entrada.id));
     for (const entrada of entradasRef.current) {
       if (!idsBanco.has(entrada.id) && entradaPersistivel(entrada)) {
@@ -598,7 +603,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       aplicarPacote(pacote);
       setGravadas((prev) => {
         const next = { ...prev };
-        const pendentes = idsComPrioridadeLocal();
+        const pendentes = idsPendentes();
         let mudou = false;
         for (const entrada of pacote.entradas) {
           if (!pendentes.has(entrada.id) && entradaPersistivel(entrada)) {
@@ -726,11 +731,25 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         }
         const enviada = paraApi(tela);
         const autorizacaoToken = tokenLiberacao(tela.id);
+        const querFeita = feitasInformadas.has(tela.id);
+        let salvou = false;
+        const confirmar = (gravada: EntradaLancamento) => {
+          feitasInformadas.delete(entrada.id);
+          editadosNestaSessao.delete(entrada.id);
+          reenvioFeita.delete(entrada.id);
+          limparSuja(entrada.id);
+          if (autorizacaoToken) {
+            consumirLiberacao(entrada.id);
+            encerrarLiberacao(entrada.id);
+          }
+          setGravadas((prev) => ({ ...prev, [entrada.id]: gravada }));
+          salvou = true;
+        };
         void api
           .put(`/entradas/${tela.id}`, {
             ...enviada,
             autorizacaoToken,
-            feitaInformada: feitasInformadas.has(tela.id),
+            feitaInformada: querFeita,
           })
           .then(() => {
             invalidarSyncEmCurso();
@@ -742,16 +761,38 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
-            feitasInformadas.delete(entrada.id);
-            limparSuja(entrada.id);
-            if (autorizacaoToken) {
-              consumirLiberacao(entrada.id);
-              encerrarLiberacao(entrada.id);
-            }
-            setGravadas((prev) => ({ ...prev, [entrada.id]: enviada }));
+            confirmar(enviada);
           })
-          .catch((erro) => {
+          .catch(async (erro) => {
             if (!aindaEhEsta()) return;
+            const base = gravadasRef.current[tela.id];
+            if (erro instanceof ErroApi && erro.status === 403 && querFeita && base && !reenvioFeita.has(tela.id)) {
+              reenvioFeita.add(tela.id);
+              const corpo: EntradaLancamento = {
+                ...base,
+                feitaBoa: tela.feitaBoa ?? null,
+                feitaFraca: tela.feitaFraca ?? null,
+                feitaAa: tela.feitaAa ?? null,
+                feitaA: tela.feitaA ?? null,
+                feitaPerda: tela.feitaPerda ?? null,
+                rendimentoExtra: tela.rendimentoExtra ?? base.rendimentoExtra,
+              };
+              try {
+                await api.put(`/entradas/${tela.id}`, {
+                  ...corpo,
+                  autorizacaoToken,
+                  feitaInformada: true,
+                });
+                if (!aindaEhEsta()) return;
+                confirmar(paraApi(corpo));
+                return;
+              } catch (deNovo) {
+                if (deNovo instanceof ErroApi && (deNovo.status === 401 || deNovo.status === 403 || deNovo.status === 400)) {
+                  showError(deNovo.message);
+                }
+                return;
+              }
+            }
             if (erro instanceof ErroApi && (erro.status === 401 || erro.status === 403 || erro.status === 400)) {
               showError(erro.message);
               return;
@@ -764,6 +805,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           })
           .finally(() => {
             if (aindaEhEsta() || !timers.current.has(entrada.id)) limparPendente(entrada.id);
+            if (salvou) void sincronizarAgora({ forcar: true });
           });
       }, 300),
     );
@@ -871,11 +913,13 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       getSaidasDoDia: (data) => saidas.filter((saida) => saida.data === data),
       addEntrada: (dados) => {
         const id = generateId("ent");
+        editadosNestaSessao.add(id);
         const entrada: EntradaLancamento = { destinos: [], ...dados, id };
         publicar([...entradasRef.current, entrada], id);
         return id;
       },
       updateEntrada: (id, patch) => {
+        editadosNestaSessao.add(id);
         if ("observacao" in patch) lembrarObservacao(id, patch.observacao);
         if ("tipoCaixa" in patch) lembrarTipoCaixa(id, patch.tipoCaixa);
         if ("feitaBoa" in patch || "feitaFraca" in patch || "feitaAa" in patch || "feitaA" in patch || "feitaPerda" in patch) {
@@ -896,6 +940,9 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         );
       },
       removeEntrada: (id) => {
+        feitasInformadas.delete(id);
+        editadosNestaSessao.delete(id);
+        reenvioFeita.delete(id);
         const timer = timers.current.get(id);
         if (timer) window.clearTimeout(timer);
         timers.current.delete(id);
