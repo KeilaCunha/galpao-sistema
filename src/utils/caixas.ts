@@ -42,7 +42,9 @@ export function nomesTipoCaixa(tipos: TipoCaixa[]): string[] {
 }
 
 export function caixaPersistivel(movimento: MovimentoCaixa): boolean {
-  return Boolean(movimento.fornecedor.trim() && (movimento.tipo ?? "").trim() && (movimento.pegou ?? 0) > 0);
+  return Boolean(
+    movimento.data && movimento.fornecedor.trim() && (movimento.tipo ?? "").trim() && (movimento.pegou ?? 0) > 0,
+  );
 }
 
 export function tipoCaixaPersistivel(tipo: TipoCaixa): boolean {

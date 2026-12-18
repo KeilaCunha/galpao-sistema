@@ -2,7 +2,7 @@ import type { PedidoCliente, PrevisaoFornecedor } from "../types";
 import { mesmaChave, pedidoPersistivel } from "./pedido";
 
 export function previsaoPersistivel(previsao: PrevisaoFornecedor): boolean {
-  return Boolean(previsao.mercadoria.trim() && previsao.qtd > 0);
+  return Boolean(previsao.data && previsao.mercadoria.trim() && previsao.qtd > 0);
 }
 
 export function previsaoExistente(

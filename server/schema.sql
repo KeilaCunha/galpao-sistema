@@ -97,6 +97,50 @@ CREATE TABLE IF NOT EXISTS pedidos (
 );
 CREATE INDEX IF NOT EXISTS idx_pedidos_data ON pedidos(data);
 
+CREATE TABLE IF NOT EXISTS anotacoes (
+  id TEXT PRIMARY KEY,
+  fornecedor_id TEXT NOT NULL DEFAULT '',
+  produto_id TEXT NOT NULL DEFAULT '',
+  quantidade NUMERIC NOT NULL DEFAULT 0,
+  unidade TEXT NOT NULL DEFAULT 'caixa',
+  data DATE NOT NULL,
+  observacao TEXT NOT NULL DEFAULT '',
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_anotacoes_data ON anotacoes(data DESC);
+
+CREATE TABLE IF NOT EXISTS classificacoes (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL DEFAULT '',
+  descricao TEXT NOT NULL DEFAULT '',
+  situacao TEXT NOT NULL DEFAULT 'ativo'
+);
+ALTER TABLE classificacoes ADD COLUMN IF NOT EXISTS situacao TEXT NOT NULL DEFAULT 'ativo';
+
+CREATE TABLE IF NOT EXISTS previsoes (
+  id TEXT PRIMARY KEY,
+  data DATE NOT NULL,
+  mercadoria TEXT NOT NULL DEFAULT '',
+  qtd NUMERIC NOT NULL DEFAULT 0,
+  fornecedor TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_previsoes_data ON previsoes(data);
+
+CREATE TABLE IF NOT EXISTS caixas (
+  id TEXT PRIMARY KEY,
+  data DATE NOT NULL,
+  fornecedor TEXT NOT NULL DEFAULT '',
+  tipo TEXT NOT NULL DEFAULT '',
+  veio NUMERIC NOT NULL DEFAULT 0,
+  pegou NUMERIC NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_caixas_data ON caixas(data);
+
+CREATE TABLE IF NOT EXISTS tipos_caixa (
+  id TEXT PRIMARY KEY,
+  nome TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS sync_meta (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   versao BIGINT NOT NULL DEFAULT 0

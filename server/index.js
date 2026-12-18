@@ -243,6 +243,83 @@ function pedidoPreenchido(pedido) {
   return Boolean(pedido?.cliente?.trim() && pedido?.mercadoria?.trim() && Number(pedido?.qtd) > 0);
 }
 
+function mapAnotacao(row) {
+  return {
+    id: row.id,
+    fornecedorId: row.fornecedor_id || "",
+    produtoId: row.produto_id || "",
+    quantidade: Number(row.quantidade) || 0,
+    unidade: row.unidade || "caixa",
+    data: isoData(row.data),
+    observacao: row.observacao || "",
+    criadoEm: row.criado_em instanceof Date ? row.criado_em.toISOString() : String(row.criado_em ?? ""),
+  };
+}
+
+function mapClassificacao(row) {
+  return {
+    id: row.id,
+    nome: row.nome || "",
+    descricao: row.descricao || "",
+    situacao: row.situacao === "inativo" ? "inativo" : "ativo",
+  };
+}
+
+function mapPrevisao(row) {
+  const fornecedor = String(row.fornecedor ?? "").trim();
+  return {
+    id: row.id,
+    data: isoData(row.data),
+    mercadoria: row.mercadoria || "",
+    qtd: Number(row.qtd) || 0,
+    ...(fornecedor ? { fornecedor } : {}),
+  };
+}
+
+function mapCaixa(row) {
+  return {
+    id: row.id,
+    data: isoData(row.data),
+    fornecedor: row.fornecedor || "",
+    tipo: row.tipo || "",
+    veio: Number(row.veio) || 0,
+    pegou: Number(row.pegou) || 0,
+  };
+}
+
+function mapTipoCaixa(row) {
+  return { id: row.id, nome: row.nome || "" };
+}
+
+function anotacaoPreenchida(item) {
+  return Boolean(item?.fornecedorId && item?.produtoId && Number(item?.quantidade) > 0 && item?.data);
+}
+
+function previsaoPreenchida(item) {
+  return Boolean(item?.mercadoria?.trim() && Number(item?.qtd) > 0 && item?.data);
+}
+
+function caixaPreenchida(item) {
+  return Boolean(item?.fornecedor?.trim() && item?.tipo?.trim() && Number(item?.pegou) > 0 && item?.data);
+}
+
+async function carregarExtras() {
+  const [anotacoes, classificacoes, previsoes, caixas, tiposCaixa] = await Promise.all([
+    query("SELECT * FROM anotacoes ORDER BY data DESC, criado_em DESC, id"),
+    query("SELECT * FROM classificacoes ORDER BY nome"),
+    query("SELECT * FROM previsoes ORDER BY data, id"),
+    query("SELECT * FROM caixas ORDER BY data, id"),
+    query("SELECT * FROM tipos_caixa ORDER BY nome"),
+  ]);
+  return {
+    anotacoes: anotacoes.rows.map(mapAnotacao),
+    classificacoes: classificacoes.rows.map(mapClassificacao),
+    previsoes: previsoes.rows.map(mapPrevisao).filter(previsaoPreenchida),
+    caixas: caixas.rows.map(mapCaixa).filter(caixaPreenchida),
+    tiposCaixa: tiposCaixa.rows.map(mapTipoCaixa).filter((item) => item.nome.trim()),
+  };
+}
+
 function permissoesDoPedido(papel, body, atuais) {
   const origem = body?.permissoes ?? atuais ?? {};
   return mesclarPermissoes(papel, {
@@ -295,12 +372,13 @@ async function carregarEntradas() {
 }
 
 async function montarPacote() {
-  const [entradas, fornecedores, produtos, clientes, pedidos] = await Promise.all([
+  const [entradas, fornecedores, produtos, clientes, pedidos, extras] = await Promise.all([
     carregarEntradas(),
     query("SELECT * FROM fornecedores ORDER BY nome"),
     query("SELECT * FROM produtos ORDER BY nome"),
     query("SELECT * FROM clientes ORDER BY nome"),
     query("SELECT * FROM pedidos ORDER BY data, criado_em, id"),
+    carregarExtras(),
   ]);
   return {
     geradoEm: new Date().toISOString(),
@@ -309,6 +387,7 @@ async function montarPacote() {
     produtos: produtos.rows.map(mapProduto),
     clientes: clientes.rows.map(mapCliente),
     pedidos: pedidos.rows.filter(pedidoPreenchido).map(mapPedido),
+    ...extras,
   };
 }
 
@@ -537,13 +616,14 @@ app.get("/api/versao", ...autenticado, wrap(async (_req, res) => {
 
 app.get("/api/sync", ...autenticado, wrap(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  const [meta, entradas, fornecedores, produtos, clientes, pedidos] = await Promise.all([
+  const [meta, entradas, fornecedores, produtos, clientes, pedidos, extras] = await Promise.all([
     query("SELECT versao FROM sync_meta WHERE id = 1"),
     carregarEntradas(),
     query("SELECT * FROM fornecedores ORDER BY nome"),
     query("SELECT * FROM produtos ORDER BY nome"),
     query("SELECT * FROM clientes ORDER BY nome"),
     query("SELECT * FROM pedidos ORDER BY data, criado_em, id"),
+    carregarExtras(),
   ]);
   res.json({
     versao: Number(meta.rows[0]?.versao ?? 0),
@@ -552,6 +632,7 @@ app.get("/api/sync", ...autenticado, wrap(async (req, res) => {
     produtos: produtos.rows.map(mapProduto),
     clientes: clientes.rows.map(mapCliente),
     pedidos: pedidos.rows.filter(pedidoPreenchido).map(mapPedido),
+    ...extras,
   });
   void garantirBackupDoDia();
 }));
@@ -889,6 +970,118 @@ app.delete("/api/pedidos/:id", ...autenticado, exigirPermissao("pedidos"), wrap(
   }
   res.json({ ok: true });
 }));
+
+function rotasLista(caminho, tabela, mapRow, gravar) {
+  app.get(`/api/${caminho}`, ...autenticado, wrap(async (_req, res) => {
+    const resultado = await query(`SELECT * FROM ${tabela}`);
+    res.json(resultado.rows.map(mapRow));
+  }));
+  app.put(`/api/${caminho}/:id`, ...autenticado, wrap(async (req, res) => {
+    const id = req.params.id;
+    await gravar(id, req.body ?? {});
+    await tocarVersao();
+    res.json({ ok: true, id });
+  }));
+  app.delete(`/api/${caminho}/:id`, ...autenticado, wrap(async (req, res) => {
+    await query(`DELETE FROM ${tabela} WHERE id = $1`, [req.params.id]);
+    await tocarVersao();
+    res.json({ ok: true });
+  }));
+}
+
+rotasLista("anotacoes", "anotacoes", mapAnotacao, async (id, body) => {
+  const item = {
+    id,
+    fornecedorId: String(body.fornecedorId ?? "").trim(),
+    produtoId: String(body.produtoId ?? "").trim(),
+    quantidade: Number(body.quantidade) || 0,
+    unidade: String(body.unidade ?? "caixa").trim() || "caixa",
+    data: String(body.data ?? "").slice(0, 10),
+    observacao: String(body.observacao ?? ""),
+    criadoEm: body.criadoEm || new Date().toISOString(),
+  };
+  if (!anotacaoPreenchida(item)) throw new FalhaAuth(400, "Anotação incompleta. Não apaguei o que já estava gravado.");
+  await query(
+    `INSERT INTO anotacoes (id, fornecedor_id, produto_id, quantidade, unidade, data, observacao, criado_em)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (id) DO UPDATE SET
+       fornecedor_id = EXCLUDED.fornecedor_id,
+       produto_id = EXCLUDED.produto_id,
+       quantidade = EXCLUDED.quantidade,
+       unidade = EXCLUDED.unidade,
+       data = EXCLUDED.data,
+       observacao = EXCLUDED.observacao`,
+    [item.id, item.fornecedorId, item.produtoId, item.quantidade, item.unidade, item.data, item.observacao, item.criadoEm],
+  );
+});
+
+rotasLista("classificacoes", "classificacoes", mapClassificacao, async (id, body) => {
+  const nome = String(body.nome ?? "").trim();
+  if (!nome) throw new FalhaAuth(400, "Informe o nome da classificação.");
+  await query(
+    `INSERT INTO classificacoes (id, nome, descricao, situacao)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (id) DO UPDATE SET
+       nome = EXCLUDED.nome,
+       descricao = EXCLUDED.descricao,
+       situacao = EXCLUDED.situacao`,
+    [id, nome, String(body.descricao ?? ""), body.situacao === "inativo" ? "inativo" : "ativo"],
+  );
+});
+
+rotasLista("previsoes", "previsoes", mapPrevisao, async (id, body) => {
+  const item = {
+    id,
+    data: String(body.data ?? "").slice(0, 10),
+    mercadoria: String(body.mercadoria ?? "").trim(),
+    qtd: Number(body.qtd) || 0,
+    fornecedor: String(body.fornecedor ?? "").trim(),
+  };
+  if (!previsaoPreenchida(item)) throw new FalhaAuth(400, "Previsão incompleta. Não apaguei o que já estava gravado.");
+  await query(
+    `INSERT INTO previsoes (id, data, mercadoria, qtd, fornecedor)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (id) DO UPDATE SET
+       data = EXCLUDED.data,
+       mercadoria = EXCLUDED.mercadoria,
+       qtd = EXCLUDED.qtd,
+       fornecedor = EXCLUDED.fornecedor`,
+    [item.id, item.data, item.mercadoria, item.qtd, item.fornecedor],
+  );
+});
+
+rotasLista("caixas", "caixas", mapCaixa, async (id, body) => {
+  const item = {
+    id,
+    data: String(body.data ?? "").slice(0, 10),
+    fornecedor: String(body.fornecedor ?? "").trim(),
+    tipo: String(body.tipo ?? "").trim(),
+    veio: Number(body.veio) || 0,
+    pegou: Number(body.pegou) || 0,
+  };
+  if (!caixaPreenchida(item)) throw new FalhaAuth(400, "Caixa incompleta. Não apaguei o que já estava gravado.");
+  await query(
+    `INSERT INTO caixas (id, data, fornecedor, tipo, veio, pegou)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (id) DO UPDATE SET
+       data = EXCLUDED.data,
+       fornecedor = EXCLUDED.fornecedor,
+       tipo = EXCLUDED.tipo,
+       veio = EXCLUDED.veio,
+       pegou = EXCLUDED.pegou`,
+    [item.id, item.data, item.fornecedor, item.tipo, item.veio, item.pegou],
+  );
+});
+
+rotasLista("tipos-caixa", "tipos_caixa", mapTipoCaixa, async (id, body) => {
+  const nome = String(body.nome ?? "").trim();
+  if (!nome) throw new FalhaAuth(400, "Informe o tipo da caixa.");
+  await query(
+    `INSERT INTO tipos_caixa (id, nome) VALUES ($1, $2)
+     ON CONFLICT (id) DO UPDATE SET nome = EXCLUDED.nome`,
+    [id, nome],
+  );
+});
 
 function rotasCadastro(caminho, tabela, mapRow, paraLinha) {
   app.get(`/api/${caminho}`, ...autenticado, wrap(async (_req, res) => {

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, apiRemota, checarBanco } from "../api/http";
-import { limparPendente, marcarPendente, ouvirSync } from "../api/sync";
+import { idsPendentes, limparPendente, marcarPendente, ouvirSync, type PacoteSync } from "../api/sync";
 import {
   anotacoesMock,
   classificacoesMock,
@@ -66,14 +66,61 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [clientes, setClientes] = useState<Cliente[]>(() =>
     apiRemota ? [] : loadFromStorage("clientes", clientesMock),
   );
-  const [classificacoes, setClassificacoes] = useLocalStorageState<Classificacao[]>(
-    "classificacoes",
-    classificacoesMock,
+  const [classificacoes, setClassificacoes] = useState<Classificacao[]>(() =>
+    apiRemota ? loadFromStorage("classificacoes", []) : loadFromStorage("classificacoes", classificacoesMock),
   );
   const [movimentacoes] = useLocalStorageState<MovimentacaoEstoque[]>("movimentacoes", movimentacoesMock);
-  const [anotacoes, setAnotacoes] = useLocalStorageState<Anotacao[]>("anotacoes", anotacoesMock);
+  const [anotacoes, setAnotacoes] = useState<Anotacao[]>(() =>
+    apiRemota ? loadFromStorage("anotacoes", []) : loadFromStorage("anotacoes", anotacoesMock),
+  );
   const bancoRef = useRef(false);
+  const extrasNoBancoRef = useRef(false);
+  const extrasDecididoRef = useRef(!apiRemota);
+  const anotacoesRef = useRef(anotacoes);
+  const classificacoesRef = useRef(classificacoes);
+  anotacoesRef.current = anotacoes;
+  classificacoesRef.current = classificacoes;
   const [usandoBanco, setUsandoBanco] = useState(false);
+
+  function anotacoesLocais(): Anotacao[] {
+    const lista = loadFromStorage<Anotacao[]>("anotacoes", []);
+    if (!Array.isArray(lista)) return [];
+    const mockIds = new Set(anotacoesMock.map((item) => item.id));
+    return lista.filter((item) => item?.id && !mockIds.has(item.id));
+  }
+
+  function classificacoesLocais(): Classificacao[] {
+    const lista = loadFromStorage<Classificacao[]>("classificacoes", []);
+    if (!Array.isArray(lista)) return [];
+    const mockIds = new Set(classificacoesMock.map((item) => item.id));
+    return lista.filter((item) => item?.id && !mockIds.has(item.id));
+  }
+
+  async function carregarExtrasDoBanco(pacote?: PacoteSync) {
+    const anotacoesBanco = Array.isArray(pacote?.anotacoes)
+      ? pacote.anotacoes
+      : await api.get<Anotacao[]>("/anotacoes");
+    const classificacoesBanco = Array.isArray(pacote?.classificacoes)
+      ? pacote.classificacoes
+      : await api.get<Classificacao[]>("/classificacoes");
+    let anotacoesFinais = anotacoesBanco;
+    let classificacoesFinais = classificacoesBanco;
+    if (anotacoesFinais.length === 0) {
+      const local = anotacoesLocais();
+      for (const item of local) await api.put(`/anotacoes/${item.id}`, item);
+      anotacoesFinais = local;
+    }
+    if (classificacoesFinais.length === 0) {
+      const local = classificacoesLocais();
+      for (const item of local) await api.put(`/classificacoes/${item.id}`, item);
+      classificacoesFinais = local;
+    }
+    extrasNoBancoRef.current = true;
+    extrasDecididoRef.current = true;
+    setAnotacoes(anotacoesFinais);
+    setClassificacoes(classificacoesFinais);
+    removeFromStorage("anotacoes", "classificacoes");
+  }
 
   useEffect(() => {
     const precisaNormalizar = produtos.some((p) => (p.tipos ?? []).some((t) => t.includes(",")));
@@ -93,7 +140,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     let cancelado = false;
     (async () => {
       const ok = await checarBanco();
-      if (!ok || cancelado) return;
+      if (cancelado) return;
+      if (!ok) {
+        extrasDecididoRef.current = true;
+        return;
+      }
       try {
         const [fornApi, prodApi, cliApi] = await Promise.all([
           api.get<Fornecedor[]>("/fornecedores"),
@@ -105,9 +156,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setFornecedores(fornApi);
         setProdutos(prodApi);
         setClientes(cliApi);
+        try {
+          await carregarExtrasDoBanco();
+        } catch {
+          extrasNoBancoRef.current = false;
+          extrasDecididoRef.current = true;
+          setAnotacoes(loadFromStorage("anotacoes", apiRemota ? [] : anotacoesMock));
+          setClassificacoes(loadFromStorage("classificacoes", apiRemota ? [] : classificacoesMock));
+        }
         if (!cancelado) setUsandoBanco(true);
       } catch {
         bancoRef.current = false;
+        extrasDecididoRef.current = true;
       }
     })();
     return () => {
@@ -121,6 +181,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setFornecedores((atual) => (JSON.stringify(atual) === JSON.stringify(pacote.fornecedores) ? atual : pacote.fornecedores));
       setProdutos((atual) => (JSON.stringify(atual) === JSON.stringify(pacote.produtos) ? atual : pacote.produtos));
       setClientes((atual) => (JSON.stringify(atual) === JSON.stringify(pacote.clientes) ? atual : pacote.clientes));
+      if (!extrasNoBancoRef.current) return;
+      const pendentes = idsPendentes();
+      if (Array.isArray(pacote.anotacoes) && !anotacoesRef.current.some((item) => pendentes.has(item.id))) {
+        setAnotacoes((atual) => (JSON.stringify(atual) === JSON.stringify(pacote.anotacoes) ? atual : pacote.anotacoes!));
+      }
+      if (Array.isArray(pacote.classificacoes) && !classificacoesRef.current.some((item) => pendentes.has(item.id))) {
+        setClassificacoes((atual) =>
+          JSON.stringify(atual) === JSON.stringify(pacote.classificacoes) ? atual : pacote.classificacoes!,
+        );
+      }
     });
   }, [usandoBanco]);
 
@@ -136,6 +206,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (apiRemota || bancoRef.current) return;
     saveToStorage("clientes", clientes);
   }, [clientes]);
+  useEffect(() => {
+    if (extrasNoBancoRef.current || !extrasDecididoRef.current) return;
+    saveToStorage("anotacoes", anotacoes);
+  }, [anotacoes]);
+  useEffect(() => {
+    if (extrasNoBancoRef.current || !extrasDecididoRef.current) return;
+    saveToStorage("classificacoes", classificacoes);
+  }, [classificacoes]);
 
   function salvarCadastro(caminho: string, id: string, body: unknown) {
     if (!bancoRef.current) return;
@@ -173,12 +251,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
         apagarCadastro("fornecedores", id);
       },
 
-      addClassificacao: (data) =>
-        setClassificacoes((prev) => [{ ...data, id: generateId("cls") }, ...prev]),
-      updateClassificacao: (id, data) =>
-        setClassificacoes((prev) => prev.map((c) => (c.id === id ? { ...c, ...data } : c))),
-      removeClassificacao: (id) =>
-        setClassificacoes((prev) => prev.filter((c) => c.id !== id)),
+      addClassificacao: (data) => {
+        const item: Classificacao = { ...data, id: generateId("cls") };
+        setClassificacoes((prev) => [item, ...prev]);
+        if (extrasNoBancoRef.current) salvarCadastro("classificacoes", item.id, item);
+      },
+      updateClassificacao: (id, data) => {
+        setClassificacoes((prev) => prev.map((c) => (c.id === id ? { ...c, ...data } : c)));
+        const atual = classificacoes.find((c) => c.id === id);
+        if (extrasNoBancoRef.current) salvarCadastro("classificacoes", id, { ...atual, ...data, id });
+      },
+      removeClassificacao: (id) => {
+        setClassificacoes((prev) => prev.filter((c) => c.id !== id));
+        if (extrasNoBancoRef.current) apagarCadastro("classificacoes", id);
+      },
 
       addProduto: (data) => {
         const item: Produto = { ...data, id: generateId("prod") };
@@ -210,14 +296,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
         apagarCadastro("clientes", id);
       },
 
-      addAnotacao: (data) =>
-        setAnotacoes((prev) => [
-          { ...data, id: generateId("anot"), criadoEm: new Date().toISOString() },
-          ...prev,
-        ]),
-      updateAnotacao: (id, data) =>
-        setAnotacoes((prev) => prev.map((a) => (a.id === id ? { ...a, ...data } : a))),
-      removeAnotacao: (id) => setAnotacoes((prev) => prev.filter((a) => a.id !== id)),
+      addAnotacao: (data) => {
+        const item: Anotacao = { ...data, id: generateId("anot"), criadoEm: new Date().toISOString() };
+        setAnotacoes((prev) => [item, ...prev]);
+        if (extrasNoBancoRef.current) salvarCadastro("anotacoes", item.id, item);
+      },
+      updateAnotacao: (id, data) => {
+        setAnotacoes((prev) => prev.map((a) => (a.id === id ? { ...a, ...data } : a)));
+        const atual = anotacoes.find((a) => a.id === id);
+        if (extrasNoBancoRef.current) salvarCadastro("anotacoes", id, { ...atual, ...data, id });
+      },
+      removeAnotacao: (id) => {
+        setAnotacoes((prev) => prev.filter((a) => a.id !== id));
+        if (extrasNoBancoRef.current) apagarCadastro("anotacoes", id);
+      },
     }),
     [fornecedores, classificacoes, produtos, clientes, movimentacoes, anotacoes],
   );

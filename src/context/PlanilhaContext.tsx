@@ -34,7 +34,6 @@ import {
 } from "../utils/alocacao";
 import {
   caixaPersistivel,
-  ehTipoCaixaPadrao,
   mesmaPessoa,
   mesmoTipoCaixa,
   tipoCaixaDaEntrada,
@@ -45,7 +44,7 @@ import { previsaoExistente, previsaoPersistivel } from "../utils/analise";
 import { mesmaChave, pedidoExistente, pedidoPersistivel } from "../utils/pedido";
 import { toISODate } from "../utils/format";
 import { generateId } from "../utils/id";
-import { loadFromStorage, saveToStorage } from "../utils/storage";
+import { loadFromStorage, removeFromStorage, saveToStorage } from "../utils/storage";
 
 const ORIGEM_SALVAR = generateId();
 
@@ -113,20 +112,21 @@ function lerVista(): { entradas: EntradaLancamento[]; pedidos: PedidoCliente[] }
   };
 }
 
+const sujasNaMemoria = new Set<string>();
+
 function lerSujas(): string[] {
+  if (apiRemota) return [...sujasNaMemoria];
   const lista = loadFromStorage<string[]>(CHAVE_SUJA, []);
   return Array.isArray(lista) ? lista : [];
 }
 
 function marcarSuja(id: string) {
   if (!apiRemota) return;
-  const lista = lerSujas();
-  if (!lista.includes(id)) saveToStorage(CHAVE_SUJA, [...lista, id]);
+  sujasNaMemoria.add(id);
 }
 
 function limparSuja(id: string) {
-  const lista = lerSujas().filter((item) => item !== id);
-  if (lista.length !== lerSujas().length) saveToStorage(CHAVE_SUJA, lista);
+  sujasNaMemoria.delete(id);
 }
 
 function lerListaSessao(chave: string): string[] {
@@ -242,56 +242,54 @@ function idsQueATelaSegura(): Set<string> {
   return segura;
 }
 
+const pedidosSujosNaMemoria = new Set<string>();
+
 function lerPedidosSujos(): string[] {
+  if (apiRemota) return [...pedidosSujosNaMemoria];
   const lista = loadFromStorage<string[]>(CHAVE_PEDIDO_SUJO, []);
   return Array.isArray(lista) ? lista : [];
 }
 
 function marcarPedidoSujo(id: string) {
   if (!apiRemota) return;
-  const lista = lerPedidosSujos();
-  if (!lista.includes(id)) saveToStorage(CHAVE_PEDIDO_SUJO, [...lista, id]);
+  pedidosSujosNaMemoria.add(id);
 }
 
 function limparPedidoSujo(id: string) {
-  const lista = lerPedidosSujos().filter((item) => item !== id);
-  if (lista.length !== lerPedidosSujos().length) saveToStorage(CHAVE_PEDIDO_SUJO, lista);
+  pedidosSujosNaMemoria.delete(id);
 }
 
 function idsComPrioridadePedido(): Set<string> {
   return new Set([...idsPendentes(), ...lerPedidosSujos()]);
 }
 
-function anotacaoDiverge(local: EntradaLancamento, remota: EntradaLancamento): boolean {
-  if (
-    (local.observacao ?? "").trim() !== (remota.observacao ?? "").trim() ||
-    (local.tipoCaixa ?? "").trim() !== (remota.tipoCaixa ?? "").trim()
-  ) {
-    return true;
-  }
-  // Quantidade feita de outro computador não volta para o banco. Só regrava a que esta aba digitou.
-  if (!feitasInformadas.has(local.id)) return false;
-  return (
-    (local.feitaBoa ?? null) !== (remota.feitaBoa ?? null) ||
-    (local.feitaAa ?? null) !== (remota.feitaAa ?? null) ||
-    (local.feitaA ?? null) !== (remota.feitaA ?? null) ||
-    (local.feitaFraca ?? null) !== (remota.feitaFraca ?? null) ||
-    (local.feitaPerda ?? null) !== (remota.feitaPerda ?? null)
-  );
-}
-
 function guardarVista(entradas: EntradaLancamento[], pedidos: PedidoCliente[]) {
+  if (apiRemota) return;
   saveToStorage(CHAVE_VISTA, {
     entradas,
     pedidos: pedidos.filter(pedidoPersistivel),
   });
 }
 
+function limparCopiaDaFolhaNoNavegador() {
+  if (!apiRemota) return;
+  removeFromStorage(
+    CHAVE_VISTA,
+    CHAVE_SUJA,
+    CHAVE_PEDIDO_SUJO,
+    "entrada-obs-v1",
+    "entrada-tipo-caixa-v1",
+    "entrada-feita-v1",
+    "lancamentos-entradas-v5",
+    "lancamentos-entradas-v4",
+    "lancamentos-saidas-v4",
+    "pedidos-v1",
+  );
+}
+
+limparCopiaDaFolhaNoNavegador();
+
 function entradasParaVista(atuais: EntradaLancamento[]): EntradaLancamento[] {
-  if (apiRemota && !atuais.some(entradaPersistivel)) {
-    const guardada = lerVista();
-    if (guardada?.entradas.some(entradaPersistivel)) return guardada.entradas;
-  }
   return atuais;
 }
 
@@ -330,9 +328,9 @@ function criarEntradasVazias(data: string, quantidade: number): EntradaLancament
 }
 
 function estadoInicialEntradas(): EntradaLancamento[] {
+  if (apiRemota) return criarEntradasVazias(toISODate(), LINHAS_PADRAO);
   const vista = lerVista();
   if (vista) return vista.entradas;
-  if (apiRemota) return criarEntradasVazias(toISODate(), LINHAS_PADRAO);
   const v5 = loadFromStorage<EntradaLancamento[] | null>("lancamentos-entradas-v5", null);
   if (v5 && Array.isArray(v5) && v5.length > 0) {
     return v5.map((entrada) => ({ ...entrada, destinos: entrada.destinos ?? [] }));
@@ -402,19 +400,25 @@ function limparToques(id: string) {
   destinosRemovidosNestaAba.delete(id);
 }
 
-/** Sem a chave `destinos`, o banco mantém a lista que já está gravada. */
+const destinosConfirmados = new Map<string, DestinoEntrada[]>();
+
+function lembrarDestinosDoBanco(lista: EntradaLancamento[]) {
+  for (const entrada of lista) {
+    destinosConfirmados.set(entrada.id, (entrada.destinos ?? []).filter(destinoEnviavel));
+  }
+}
+
+/** A API no ar ainda apaga destino se a chave vier omitida. Manda a lista da tela, ou a última confirmada no banco. */
 function corpoParaGravar(entrada: EntradaLancamento): EntradaLancamento & { destinosVistos?: string[] } {
   const enviada = paraApi(entrada);
-  const lista = enviada.destinos ?? [];
-  const removidos = destinosRemovidosNestaAba.get(entrada.id);
-  const apagouNestaAba = Boolean(removidos && removidos.size > 0);
+  const daTela = enviada.destinos ?? [];
   const vistos = (entrada.destinos ?? []).map((destino) => destino.id).filter(Boolean);
-  if (destinosAlterados.has(entrada.id) && (lista.length > 0 || apagouNestaAba || vistos.length > 0)) {
-    return { ...enviada, destinosVistos: vistos };
+  if (destinosAlterados.has(entrada.id)) {
+    return { ...enviada, destinos: daTela, destinosVistos: vistos };
   }
-  const resto = { ...enviada };
-  delete resto.destinos;
-  return resto;
+  const confirmados = destinosConfirmados.get(entrada.id) ?? [];
+  const destinos = daTela.length > 0 ? daTela : confirmados;
+  return { ...enviada, destinos };
 }
 
 function completarLinhasVazias(
@@ -480,51 +484,41 @@ function mesmosPedidos(a: PedidoCliente[], b: PedidoCliente[]): boolean {
 function obsDaEntrada(
   local: EntradaLancamento,
   remota?: EntradaLancamento,
-  guardadas?: Record<string, string>,
+  _guardadas?: Record<string, string>,
   _sujas?: Set<string>,
 ): string | undefined {
-  const lembrada = guardadas?.[local.id]?.trim() ?? "";
   const daTela = local.observacao?.trim() ?? "";
-  const localTexto = lembrada || daTela;
   const temRemota = Boolean(remota && "observacao" in remota);
   const bancoTexto = temRemota ? (remota?.observacao?.trim() ?? "") : "";
-  // Texto que este notebook já conferiu e o banco ainda não tem (ou ainda não bate com o banco).
-  if (localTexto && (!temRemota || !bancoTexto || localTexto !== bancoTexto)) return localTexto;
+  if (idsQueATelaSegura().has(local.id) && camposTocadosNestaAba.get(local.id)?.has("observacao")) {
+    return daTela || undefined;
+  }
   if (temRemota) return bancoTexto || undefined;
-  return localTexto || undefined;
+  return daTela || undefined;
 }
 
-function lembrarObservacao(id: string, texto: string | undefined) {
-  const mapa = loadFromStorage<Record<string, string>>("entrada-obs-v1", {});
-  const limpo = texto?.trim() ?? "";
-  if (limpo) mapa[id] = limpo;
-  else delete mapa[id];
-  saveToStorage("entrada-obs-v1", mapa);
+function lembrarObservacao(_id: string, _texto: string | undefined) {
+  /* observação vai no PUT da entrada; o navegador não guarda cópia */
 }
 
-function lembrarTipoCaixa(id: string, tipo: string | undefined) {
-  const mapa = loadFromStorage<Record<string, string>>("entrada-tipo-caixa-v1", {});
-  const limpo = tipo?.trim() ?? "";
-  if (!limpo || ehTipoCaixaPadrao(limpo)) delete mapa[id];
-  else mapa[id] = limpo;
-  saveToStorage("entrada-tipo-caixa-v1", mapa);
+function lembrarTipoCaixa(_id: string, _tipo: string | undefined) {
+  /* tipo de caixa vai no PUT da entrada; o navegador não guarda cópia */
 }
 
 function tipoCaixaGuardado(
   local: EntradaLancamento,
   remota?: EntradaLancamento,
-  guardadas?: Record<string, string>,
+  _guardadas?: Record<string, string>,
   _sujas?: Set<string>,
 ): string | undefined {
-  const lembrada = guardadas?.[local.id]?.trim() ?? "";
   const daTela = local.tipoCaixa?.trim() ?? "";
-  const localTipo = lembrada || (daTela && !ehTipoCaixaPadrao(daTela) ? daTela : "");
   const temRemota = Boolean(remota && "tipoCaixa" in remota);
   const bancoTipo = temRemota ? (remota?.tipoCaixa?.trim() ?? "") : "";
-  const bancoVazio = !temRemota || !bancoTipo || ehTipoCaixaPadrao(bancoTipo);
-  if (localTipo && !ehTipoCaixaPadrao(localTipo) && (bancoVazio || localTipo !== bancoTipo)) return localTipo;
+  if (idsQueATelaSegura().has(local.id) && camposTocadosNestaAba.get(local.id)?.has("tipoCaixa")) {
+    return daTela || undefined;
+  }
   if (temRemota) return bancoTipo || undefined;
-  return localTipo || daTela || undefined;
+  return daTela || undefined;
 }
 
 type FeitaGuardada = { boa: number | null; fraca: number | null; aa?: number | null; a?: number | null; perda?: number | null };
@@ -534,6 +528,8 @@ const editadosNestaSessao = new Set<string>();
 const reenvioFeita = new Set<string>();
 const reenvioBaseFeita = new Set<string>();
 
+const feitasNaMemoria = new Map<string, FeitaGuardada>();
+
 function lembrarFeita(
   id: string,
   boa: number | null | undefined,
@@ -542,10 +538,8 @@ function lembrarFeita(
   a: number | null | undefined,
   perda: number | null | undefined,
 ) {
-  const mapa = loadFromStorage<Record<string, FeitaGuardada>>("entrada-feita-v1", {});
-  if (boa == null && fraca == null && aa == null && a == null && perda == null) delete mapa[id];
-  else mapa[id] = { boa: boa ?? null, fraca: fraca ?? null, aa: aa ?? null, a: a ?? null, perda: perda ?? null };
-  saveToStorage("entrada-feita-v1", mapa);
+  if (boa == null && fraca == null && aa == null && a == null && perda == null) feitasNaMemoria.delete(id);
+  else feitasNaMemoria.set(id, { boa: boa ?? null, fraca: fraca ?? null, aa: aa ?? null, a: a ?? null, perda: perda ?? null });
 }
 
 function pagoDaEntrada(local: EntradaLancamento, remota?: EntradaLancamento): boolean {
@@ -681,9 +675,9 @@ function mesclarEntradas(
   const remotoPorId = new Map(remoto.map((entrada) => [entrada.id, entrada]));
   const vistos = new Set<string>();
   const resultado: EntradaLancamento[] = [];
-  const obsGuardadas = loadFromStorage<Record<string, string>>("entrada-obs-v1", {});
-  const feitaGuardadas = loadFromStorage<Record<string, FeitaGuardada>>("entrada-feita-v1", {});
-  const tipoGuardadas = loadFromStorage<Record<string, string>>("entrada-tipo-caixa-v1", {});
+  const obsGuardadas = {};
+  const feitaGuardadas = Object.fromEntries(feitasNaMemoria);
+  const tipoGuardadas = {};
   const sujas = new Set(lerSujas());
 
   for (const entrada of local) {
@@ -781,17 +775,17 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   const { encerrarLiberacao } = useAuth();
   const [entradas, setEntradas] = useState<EntradaLancamento[]>(estadoInicialEntradas);
   const [pedidos, setPedidos] = useState<PedidoCliente[]>(() => {
-    if (apiRemota) return lerVista()?.pedidos ?? [];
+    if (apiRemota) return [];
     return loadFromStorage("pedidos-v1", []);
   });
   const [previsoes, setPrevisoes] = useState<PrevisaoFornecedor[]>(() =>
-    loadFromStorage("previsoes-v1", []).filter(previsaoPersistivel),
+    apiRemota ? [] : loadFromStorage("previsoes-v1", []).filter(previsaoPersistivel),
   );
   const [caixas, setCaixas] = useState<MovimentoCaixa[]>(() =>
-    loadFromStorage("caixas-v1", []).filter(caixaPersistivel),
+    apiRemota ? [] : loadFromStorage("caixas-v1", []).filter(caixaPersistivel),
   );
   const [tiposCaixa, setTiposCaixa] = useState<TipoCaixa[]>(() =>
-    loadFromStorage("tipos-caixa-v1", []).filter(tipoCaixaPersistivel),
+    apiRemota ? [] : loadFromStorage("tipos-caixa-v1", []).filter(tipoCaixaPersistivel),
   );
   const [statusBanco, setStatusBanco] = useState<StatusBanco>("conectando");
   const [gravadas, setGravadas] = useState<Record<string, EntradaLancamento>>({});
@@ -801,10 +795,20 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   const entradasRef = useRef(entradas);
   const pedidosRef = useRef(pedidos);
   const previsoesRef = useRef(previsoes);
+  const caixasRef = useRef(caixas);
+  const tiposCaixaRef = useRef(tiposCaixa);
   const gravadasRef = useRef(gravadas);
+  const extrasNoBancoRef = useRef(false);
+  const extrasProntosRef = useRef(false);
+  const extrasDecididoRef = useRef(!apiRemota);
+  const previsoesGravadasRef = useRef<PrevisaoFornecedor[]>([]);
+  const caixasGravadasRef = useRef<MovimentoCaixa[]>([]);
+  const tiposCaixaGravadosRef = useRef<TipoCaixa[]>([]);
   entradasRef.current = entradas;
   pedidosRef.current = pedidos;
   previsoesRef.current = previsoes;
+  caixasRef.current = caixas;
+  tiposCaixaRef.current = tiposCaixa;
   gravadasRef.current = gravadas;
 
   function baseFeita(id: string) {
@@ -834,29 +838,24 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       if (cancelado) return;
       if (!ok) {
         bancoRef.current = false;
+        carregarExtrasLocais();
         setStatusBanco("local");
         return;
       }
       try {
-        const dados = await api.get<{ versao: number; entradas: EntradaLancamento[]; pedidos?: PedidoCliente[] }>(
-          "/sync",
-        );
+        const dados = await api.get<PacoteSync>("/sync");
         if (cancelado) return;
         bancoRef.current = true;
         registrarVersao(dados.versao);
         const doBanco = dados.entradas ?? [];
         const pedidosBanco = dados.pedidos ?? [];
         if (!cancelado) {
+          lembrarDestinosDoBanco(doBanco);
           setEntradas((local) => {
             const prioridade = idsQueATelaSegura();
             const idsBanco = new Set(doBanco.map((entrada) => entrada.id));
             protegerAusentes(local, idsBanco, prioridade);
             const mesclada = completarLinhasVazias(mesclarEntradas(local, doBanco, prioridade), toISODate());
-            const porId = new Map(doBanco.map((entrada) => [entrada.id, entrada]));
-            for (const entrada of mesclada) {
-              const remota = porId.get(entrada.id);
-              if (remota && anotacaoDiverge(entrada, remota)) marcarSuja(entrada.id);
-            }
             entradasRef.current = mesclada;
             return mesclada;
           });
@@ -866,10 +865,18 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             return proxima;
           });
           registrarGravadas(doBanco);
+          try {
+            await aplicarExtrasDoBanco(dados);
+          } catch {
+            extrasNoBancoRef.current = false;
+            extrasProntosRef.current = false;
+            carregarExtrasLocais();
+          }
           setStatusBanco("vivo");
         }
       } catch {
         bancoRef.current = false;
+        carregarExtrasLocais();
         setStatusBanco("local");
       }
     })();
@@ -878,7 +885,114 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  async function gravarListaExtra<T extends { id: string }>(
+    caminho: string,
+    atuais: T[],
+    gravadasLista: { current: T[] },
+    persistivel: (item: T) => boolean,
+  ) {
+    const lista = atuais.filter(persistivel);
+    const antes = new Map(gravadasLista.current.map((item) => [item.id, item]));
+    const agora = new Set(lista.map((item) => item.id));
+    for (const item of lista) {
+      const velho = antes.get(item.id);
+      if (velho && JSON.stringify(velho) === JSON.stringify(item)) continue;
+      marcarPendente(item.id);
+      try {
+        await api.put(`/${caminho}/${item.id}`, item);
+      } finally {
+        limparPendente(item.id);
+      }
+    }
+    for (const item of gravadasLista.current) {
+      if (agora.has(item.id)) continue;
+      marcarPendente(item.id);
+      try {
+        await api.delete(`/${caminho}/${item.id}`);
+      } finally {
+        limparPendente(item.id);
+      }
+    }
+    gravadasLista.current = lista;
+  }
+
+  async function migrarListaExtra<T extends { id: string }>(
+    caminho: string,
+    banco: T[],
+    chaveLocal: string,
+    persistivel: (item: T) => boolean,
+  ): Promise<T[]> {
+    if (banco.length > 0) return banco.filter(persistivel);
+    const local = loadFromStorage<T[]>(chaveLocal, []).filter(persistivel);
+    for (const item of local) {
+      await api.put(`/${caminho}/${item.id}`, item);
+    }
+    return local;
+  }
+
+  function carregarExtrasLocais() {
+    const previsoesLocais = loadFromStorage<PrevisaoFornecedor[]>("previsoes-v1", []).filter(previsaoPersistivel);
+    const caixasLocais = loadFromStorage<MovimentoCaixa[]>("caixas-v1", []).filter(caixaPersistivel);
+    const tiposLocais = loadFromStorage<TipoCaixa[]>("tipos-caixa-v1", []).filter(tipoCaixaPersistivel);
+    previsoesRef.current = previsoesLocais;
+    caixasRef.current = caixasLocais;
+    tiposCaixaRef.current = tiposLocais;
+    setPrevisoes(previsoesLocais);
+    setCaixas(caixasLocais);
+    setTiposCaixa(tiposLocais);
+    extrasDecididoRef.current = true;
+  }
+
+  async function aplicarExtrasDoBanco(pacote: PacoteSync) {
+    if (!Array.isArray(pacote.previsoes) || !Array.isArray(pacote.caixas) || !Array.isArray(pacote.tiposCaixa)) {
+      carregarExtrasLocais();
+      return;
+    }
+    const previsoesBanco = await migrarListaExtra("previsoes", pacote.previsoes, "previsoes-v1", previsaoPersistivel);
+    const caixasBanco = await migrarListaExtra("caixas", pacote.caixas, "caixas-v1", caixaPersistivel);
+    const tiposBanco = await migrarListaExtra("tipos-caixa", pacote.tiposCaixa, "tipos-caixa-v1", tipoCaixaPersistivel);
+    extrasNoBancoRef.current = true;
+    extrasProntosRef.current = true;
+    extrasDecididoRef.current = true;
+    previsoesGravadasRef.current = previsoesBanco;
+    caixasGravadasRef.current = caixasBanco;
+    tiposCaixaGravadosRef.current = tiposBanco;
+    previsoesRef.current = previsoesBanco;
+    caixasRef.current = caixasBanco;
+    tiposCaixaRef.current = tiposBanco;
+    setPrevisoes(previsoesBanco);
+    setCaixas(caixasBanco);
+    setTiposCaixa(tiposBanco);
+    removeFromStorage("previsoes-v1", "caixas-v1", "tipos-caixa-v1");
+  }
+
   function aplicarPacote(pacote: PacoteSync) {
+    lembrarDestinosDoBanco(pacote.entradas);
+    if (extrasNoBancoRef.current) {
+      const pendentes = idsPendentes();
+      const segura = <T extends { id: string }>(atual: T[], proxima: T[]) =>
+        atual.some((item) => pendentes.has(item.id)) || proxima.some((item) => pendentes.has(item.id))
+          ? atual
+          : proxima;
+      if (Array.isArray(pacote.previsoes)) {
+        const lista = segura(previsoesRef.current, pacote.previsoes.filter(previsaoPersistivel));
+        previsoesGravadasRef.current = lista;
+        previsoesRef.current = lista;
+        setPrevisoes(lista);
+      }
+      if (Array.isArray(pacote.caixas)) {
+        const lista = segura(caixasRef.current, pacote.caixas.filter(caixaPersistivel));
+        caixasGravadasRef.current = lista;
+        caixasRef.current = lista;
+        setCaixas(lista);
+      }
+      if (Array.isArray(pacote.tiposCaixa)) {
+        const lista = segura(tiposCaixaRef.current, pacote.tiposCaixa.filter(tipoCaixaPersistivel));
+        tiposCaixaGravadosRef.current = lista;
+        tiposCaixaRef.current = lista;
+        setTiposCaixa(lista);
+      }
+    }
     const prioridade = idsQueATelaSegura();
     const idsBanco = new Set(pacote.entradas.map((entrada) => entrada.id));
     protegerAusentes(entradasRef.current, idsBanco, prioridade);
@@ -921,7 +1035,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!usandoBanco) return;
-    const idsSalvar = new Set([...lerSujas(), ...feitasInformadas]);
+    const idsSalvar = new Set([...editadosNestaSessao, ...feitasInformadas, ...criadasNestaAba]);
     for (const id of idsSalvar) {
       const entrada = entradasRef.current.find((item) => item.id === id);
       if (entrada) agendarSalvar(entrada);
@@ -989,14 +1103,32 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   }, [pedidos, usandoBanco]);
 
   useEffect(() => {
+    if (extrasNoBancoRef.current) {
+      if (!extrasProntosRef.current) return;
+      void gravarListaExtra("previsoes", previsoes, previsoesGravadasRef, previsaoPersistivel);
+      return;
+    }
+    if (!extrasDecididoRef.current) return;
     saveToStorage("previsoes-v1", previsoes.filter(previsaoPersistivel));
   }, [previsoes]);
 
   useEffect(() => {
+    if (extrasNoBancoRef.current) {
+      if (!extrasProntosRef.current) return;
+      void gravarListaExtra("caixas", caixas, caixasGravadasRef, caixaPersistivel);
+      return;
+    }
+    if (!extrasDecididoRef.current) return;
     saveToStorage("caixas-v1", caixas.filter(caixaPersistivel));
   }, [caixas]);
 
   useEffect(() => {
+    if (extrasNoBancoRef.current) {
+      if (!extrasProntosRef.current) return;
+      void gravarListaExtra("tipos-caixa", tiposCaixa, tiposCaixaGravadosRef, tipoCaixaPersistivel);
+      return;
+    }
+    if (!extrasDecididoRef.current) return;
     saveToStorage("tipos-caixa-v1", tiposCaixa.filter(tipoCaixaPersistivel));
   }, [tiposCaixa]);
 
@@ -1078,6 +1210,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             consumirLiberacao(entrada.id);
             encerrarLiberacao(entrada.id);
           }
+          lembrarDestinosDoBanco([gravada]);
           setGravadas((prev) => ({ ...prev, [entrada.id]: gravada }));
           salvou = true;
         };

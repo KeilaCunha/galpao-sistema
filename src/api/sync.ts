@@ -1,4 +1,15 @@
-import type { Cliente, EntradaLancamento, Fornecedor, PedidoCliente, Produto } from "../types";
+import type {
+  Anotacao,
+  Classificacao,
+  Cliente,
+  EntradaLancamento,
+  Fornecedor,
+  MovimentoCaixa,
+  PedidoCliente,
+  PrevisaoFornecedor,
+  Produto,
+  TipoCaixa,
+} from "../types";
 import { api } from "./http";
 
 export type PacoteSync = {
@@ -8,6 +19,11 @@ export type PacoteSync = {
   produtos: Produto[];
   clientes: Cliente[];
   pedidos?: PedidoCliente[];
+  anotacoes?: Anotacao[];
+  classificacoes?: Classificacao[];
+  previsoes?: PrevisaoFornecedor[];
+  caixas?: MovimentoCaixa[];
+  tiposCaixa?: TipoCaixa[];
 };
 
 type Ouvinte = (pacote: PacoteSync) => void;
