@@ -336,7 +336,39 @@ function linhaComCarga(entrada: EntradaLancamento): boolean {
   );
 }
 
-/** Folha do dia: carga anotada em cima, linha em branco só no fim. */
+function partesIdChegada(id: string): { tempo: number; seq: number } | null {
+  const m = /-([0-9a-z]+)-(\d+)$/i.exec(id);
+  if (!m) return null;
+  const tempo = Number.parseInt(m[1], 36);
+  const seq = Number(m[2]);
+  if (!Number.isFinite(tempo) || !Number.isFinite(seq)) return null;
+  return { tempo, seq };
+}
+
+/** Ordem de chegada: o id nasce quando a linha é criada e o número no fim cresce 8, 9, 10. */
+export function compararChegada(aId: string, bId: string): number {
+  const a = partesIdChegada(aId);
+  const b = partesIdChegada(bId);
+  if (a && b) {
+    if (a.tempo !== b.tempo) return a.tempo - b.tempo;
+    if (a.seq !== b.seq) return a.seq - b.seq;
+  }
+  return aId.localeCompare(bId);
+}
+
+export function ordenarEntradasPorChegada(entradas: EntradaLancamento[]): EntradaLancamento[] {
+  return entradas
+    .map((entrada, indice) => ({ entrada, indice }))
+    .sort(
+      (a, b) =>
+        a.entrada.data.localeCompare(b.entrada.data) ||
+        compararChegada(a.entrada.id, b.entrada.id) ||
+        a.indice - b.indice,
+    )
+    .map((item) => item.entrada);
+}
+
+/** Folha do dia: carga anotada em cima, na ordem de chegada, linha em branco só no fim. */
 export function montarLinhas(entradas: EntradaLancamento[], data: string): LinhaPlanilha[] {
   const doDia = entradas.filter((item) => item.data === data);
   const comCarga: EntradaLancamento[] = [];
@@ -344,6 +376,8 @@ export function montarLinhas(entradas: EntradaLancamento[], data: string): Linha
   for (const entrada of doDia) {
     (linhaComCarga(entrada) ? comCarga : vazias).push(entrada);
   }
+  comCarga.sort((a, b) => compararChegada(a.id, b.id));
+  vazias.sort((a, b) => compararChegada(a.id, b.id));
   return [...comCarga, ...vazias].map((entrada) => ({
       id: entrada.id,
       produtor: entrada.produtor,

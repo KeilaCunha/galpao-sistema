@@ -357,6 +357,25 @@ async function responderSessao(res, row, token) {
   res.json({ usuario: mapUsuario(row, { comSessao: true, token }), travas });
 }
 
+function partesIdChegada(id) {
+  const m = /-([0-9a-z]+)-(\d+)$/i.exec(String(id ?? ""));
+  if (!m) return null;
+  const tempo = Number.parseInt(m[1], 36);
+  const seq = Number(m[2]);
+  if (!Number.isFinite(tempo) || !Number.isFinite(seq)) return null;
+  return { tempo, seq };
+}
+
+function compararChegada(aId, bId) {
+  const a = partesIdChegada(aId);
+  const b = partesIdChegada(bId);
+  if (a && b) {
+    if (a.tempo !== b.tempo) return a.tempo - b.tempo;
+    if (a.seq !== b.seq) return a.seq - b.seq;
+  }
+  return String(aId).localeCompare(String(bId));
+}
+
 async function carregarEntradas() {
   const entradas = await query("SELECT * FROM entradas ORDER BY data, id");
   const destinos = await query("SELECT * FROM destinos ORDER BY id");
@@ -368,7 +387,9 @@ async function carregarEntradas() {
     lista.push(mapeado);
     porEntrada.set(destino.entrada_id, lista);
   }
-  return entradas.rows.map((row) => mapEntrada(row, porEntrada.get(row.id) ?? []));
+  return entradas.rows
+    .map((row) => mapEntrada(row, porEntrada.get(row.id) ?? []))
+    .sort((a, b) => String(a.data).localeCompare(String(b.data)) || compararChegada(a.id, b.id));
 }
 
 async function montarPacote() {

@@ -27,6 +27,7 @@ import {
   destinosDoEstoqueNoDia,
   migrarSaidasParaDestinos,
   montarLinhas,
+  ordenarEntradasPorChegada,
   resumoDoDia,
   saidasDerivadas,
   sobrasPorDia,
@@ -855,7 +856,9 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             const prioridade = idsQueATelaSegura();
             const idsBanco = new Set(doBanco.map((entrada) => entrada.id));
             protegerAusentes(local, idsBanco, prioridade);
-            const mesclada = completarLinhasVazias(mesclarEntradas(local, doBanco, prioridade), toISODate());
+            const mesclada = ordenarEntradasPorChegada(
+              completarLinhasVazias(mesclarEntradas(local, doBanco, prioridade), toISODate()),
+            );
             entradasRef.current = mesclada;
             return mesclada;
           });
@@ -906,7 +909,9 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           const prioridade = idsQueATelaSegura();
           const idsBanco = new Set(doBanco.map((entrada) => entrada.id));
           protegerAusentes(local, idsBanco, prioridade);
-          const mesclada = completarLinhasVazias(mesclarEntradas(local, doBanco, prioridade), toISODate());
+          const mesclada = ordenarEntradasPorChegada(
+            completarLinhasVazias(mesclarEntradas(local, doBanco, prioridade), toISODate()),
+          );
           entradasRef.current = mesclada;
           return mesclada;
         });
@@ -1051,7 +1056,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     const prioridade = idsQueATelaSegura();
     const idsBanco = new Set(pacote.entradas.map((entrada) => entrada.id));
     protegerAusentes(entradasRef.current, idsBanco, prioridade);
-    const mesclada = mesclarEntradas(entradasRef.current, pacote.entradas, prioridade);
+    const mesclada = ordenarEntradasPorChegada(mesclarEntradas(entradasRef.current, pacote.entradas, prioridade));
     entradasRef.current = mesclada;
     const pedidosMesclados = mesclarPedidos(pedidosRef.current, pacote.pedidos ?? [], idsComPrioridadePedido());
     pedidosRef.current = pedidosMesclados;
