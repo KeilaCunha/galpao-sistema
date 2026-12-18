@@ -98,6 +98,54 @@ function isoData(valor) {
   return String(valor).slice(0, 10);
 }
 
+function idsDoCorpo(body, chave) {
+  const lista = body?.[chave];
+  if (!Array.isArray(lista)) return null;
+  return new Set(lista.filter((id) => typeof id === "string" && id));
+}
+
+/** Lista recebida atualiza o que veio. O que o banco já tem e esta gravação não citou continua. */
+function juntarDestinos(antiga, recebidos, body) {
+  const removidos = idsDoCorpo(body, "destinosRemovidos") ?? new Set();
+  const vistos = idsDoCorpo(body, "destinosVistos");
+  const porId = new Map();
+  for (const destino of recebidos) {
+    if (!destino?.id || removidos.has(destino.id)) continue;
+    porId.set(destino.id, destino);
+  }
+  for (const destino of antiga?.destinos ?? []) {
+    if (!destino?.id || removidos.has(destino.id) || porId.has(destino.id)) continue;
+    if (vistos && vistos.has(destino.id)) continue;
+    porId.set(destino.id, destino);
+  }
+  return [...porId.values()];
+}
+
+function camposTocadosDe(body) {
+  return new Set(
+    Array.isArray(body?.camposTocados) ? body.camposTocados.filter((campo) => typeof campo === "string") : [],
+  );
+}
+
+/** Campo já gravado não volta para vazio se esta gravação não mexeu nele. */
+function manterOQueJaEstava(antiga, nova, tocados) {
+  if (!antiga) return;
+  const texto = (valor) => String(valor ?? "").trim();
+  for (const campo of ["produtor", "mercadoria", "observacao", "tipoCaixa"]) {
+    if (tocados.has(campo)) continue;
+    if (!texto(nova[campo]) && texto(antiga[campo])) nova[campo] = antiga[campo];
+  }
+  if (!tocados.has("data") && !nova.data && antiga.data) nova.data = antiga.data;
+  if (!tocados.has("qtd") && (numero(nova.qtd) ?? 0) === 0 && (numero(antiga.qtd) ?? 0) > 0) {
+    nova.qtd = antiga.qtd;
+  }
+  for (const campo of ["preco", "precoFraco", "precoAa", "precoA", "precoPerda", "rendimentoExtra"]) {
+    if (tocados.has(campo)) continue;
+    if (numero(nova[campo]) == null && numero(antiga[campo]) != null) nova[campo] = antiga[campo];
+  }
+  if (!tocados.has("pago") && antiga.pago && !nova.pago) nova.pago = true;
+}
+
 function mapFornecedor(row) {
   return {
     id: row.id,
@@ -544,6 +592,7 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
   let destinos = enviarDestinos
     ? (Array.isArray(body.destinos) ? body.destinos.filter(destinoPreenchido) : [])
     : (Array.isArray(antiga?.destinos) ? antiga.destinos : []);
+  if (enviarDestinos && antiga) destinos = juntarDestinos(antiga, destinos, body);
   const nova = {
     id,
     data: isoData(body.data),
@@ -609,6 +658,7 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
   if (!req.usuario || req.usuario.papel !== "responsavel" || typeof body.pago !== "boolean") {
     nova.pago = Boolean(antiga?.pago);
   }
+  manterOQueJaEstava(antiga, nova, camposTocadosDe(body));
   if (req.usuario && req.usuario.papel !== "responsavel" && antiga) {
     if (!podeVerColuna(req.usuario, "produtor")) nova.produtor = antiga.produtor;
     if (!podeVerColuna(req.usuario, "mercadoria")) nova.mercadoria = antiga.mercadoria;

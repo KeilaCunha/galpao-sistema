@@ -147,9 +147,26 @@ function guardarListaSessao(chave: string, ids: Set<string>) {
   }
 }
 
+const CAMPOS_DA_CARGA = [
+  "data",
+  "produtor",
+  "mercadoria",
+  "qtd",
+  "preco",
+  "precoFraco",
+  "precoAa",
+  "precoA",
+  "precoPerda",
+  "observacao",
+  "tipoCaixa",
+  "rendimentoExtra",
+  "pago",
+] as const;
+
 const criadasNestaAba = new Set<string>(lerListaSessao(CHAVE_CRIADAS));
 const destinosAlterados = new Set<string>();
 const destinosRemovidosNestaAba = new Map<string, Set<string>>();
+const camposTocadosNestaAba = new Map<string, Set<string>>();
 const feitaNestaAba = new Set<string>(lerListaSessao(CHAVE_FEITA_ABA));
 try {
   sessionStorage.removeItem(CHAVE_DESTINOS);
@@ -363,13 +380,38 @@ function paraApi(entrada: EntradaLancamento): EntradaLancamento {
   return { ...entrada, destinos: (entrada.destinos ?? []).filter(destinoEnviavel) };
 }
 
+function marcarCamposTocados(id: string, patch: object) {
+  const tocados = camposTocadosNestaAba.get(id) ?? new Set<string>();
+  for (const campo of CAMPOS_DA_CARGA) {
+    if (campo in patch) tocados.add(campo);
+  }
+  if (tocados.size > 0) camposTocadosNestaAba.set(id, tocados);
+}
+
+function extrasDaGravacao(id: string): { destinosRemovidos?: string[]; camposTocados?: string[] } {
+  const removidos = destinosRemovidosNestaAba.get(id);
+  const tocados = camposTocadosNestaAba.get(id);
+  return {
+    ...(removidos && removidos.size > 0 ? { destinosRemovidos: [...removidos] } : {}),
+    ...(tocados && tocados.size > 0 ? { camposTocados: [...tocados] } : {}),
+  };
+}
+
+function limparToques(id: string) {
+  camposTocadosNestaAba.delete(id);
+  destinosRemovidosNestaAba.delete(id);
+}
+
 /** Sem a chave `destinos`, o banco mantém a lista que já está gravada. */
-function corpoParaGravar(entrada: EntradaLancamento): EntradaLancamento {
+function corpoParaGravar(entrada: EntradaLancamento): EntradaLancamento & { destinosVistos?: string[] } {
   const enviada = paraApi(entrada);
   const lista = enviada.destinos ?? [];
   const removidos = destinosRemovidosNestaAba.get(entrada.id);
   const apagouNestaAba = Boolean(removidos && removidos.size > 0);
-  if (destinosAlterados.has(entrada.id) && (lista.length > 0 || apagouNestaAba)) return enviada;
+  const vistos = (entrada.destinos ?? []).map((destino) => destino.id).filter(Boolean);
+  if (destinosAlterados.has(entrada.id) && (lista.length > 0 || apagouNestaAba || vistos.length > 0)) {
+    return { ...enviada, destinosVistos: vistos };
+  }
   const resto = { ...enviada };
   delete resto.destinos;
   return resto;
@@ -916,6 +958,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         const informaFeita = feitasInformadas.has(entrada.id);
         putAoSair(`/entradas/${entrada.id}`, {
           ...corpoParaGravar(entrada),
+          ...extrasDaGravacao(entrada.id),
           autorizacaoToken: tokenLiberacao(entrada.id),
           feitaInformada: informaFeita,
           ...(informaFeita ? { feitaBase: baseFeita(entrada.id) } : {}),
@@ -1027,6 +1070,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           reenvioBaseFeita.delete(entrada.id);
           limparFeitaNestaAba(entrada.id);
           limparDestinosAlterados(entrada.id);
+          limparToques(entrada.id);
           limparSuja(entrada.id);
           if (autorizacaoToken) {
             consumirLiberacao(entrada.id);
@@ -1038,6 +1082,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         void api
           .put<{ ignorado?: boolean; feitaMantida?: boolean }>(`/entradas/${tela.id}`, {
             ...enviada,
+            ...extrasDaGravacao(tela.id),
             autorizacaoToken,
             feitaInformada: querFeita,
             ...(querFeita ? { feitaBase: baseFeita(tela.id) } : {}),
@@ -1087,6 +1132,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
               try {
                 const resposta = await api.put<{ feitaMantida?: boolean }>(`/entradas/${tela.id}`, {
                   ...corpo,
+                  ...extrasDaGravacao(tela.id),
                   autorizacaoToken,
                   feitaInformada: true,
                   feitaBase: baseFeita(tela.id),
@@ -1248,6 +1294,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       },
       updateEntrada: (id, patch) => {
         editadosNestaSessao.add(id);
+        marcarCamposTocados(id, patch);
         if ("observacao" in patch) lembrarObservacao(id, patch.observacao);
         if ("tipoCaixa" in patch) lembrarTipoCaixa(id, patch.tipoCaixa);
         if ("feitaBoa" in patch || "feitaFraca" in patch || "feitaAa" in patch || "feitaA" in patch || "feitaPerda" in patch) {
@@ -1276,6 +1323,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         reenvioBaseFeita.delete(id);
         limparFeitaNestaAba(id);
         limparDestinosAlterados(id);
+        limparToques(id);
         marcarApagada(id);
         esquecerCriada(id);
         invalidarSyncEmCurso();
