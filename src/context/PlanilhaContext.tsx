@@ -148,8 +148,14 @@ function guardarListaSessao(chave: string, ids: Set<string>) {
 }
 
 const criadasNestaAba = new Set<string>(lerListaSessao(CHAVE_CRIADAS));
-const destinosAlterados = new Set<string>(lerListaSessao(CHAVE_DESTINOS));
+const destinosAlterados = new Set<string>();
+const destinosRemovidosNestaAba = new Map<string, Set<string>>();
 const feitaNestaAba = new Set<string>(lerListaSessao(CHAVE_FEITA_ABA));
+try {
+  sessionStorage.removeItem(CHAVE_DESTINOS);
+} catch {
+  /* a lista antiga da aba não pode voltar a apagar destino */
+}
 
 function marcarCriada(id: string) {
   criadasNestaAba.add(id);
@@ -360,7 +366,10 @@ function paraApi(entrada: EntradaLancamento): EntradaLancamento {
 /** Sem a chave `destinos`, o banco mantém a lista que já está gravada. */
 function corpoParaGravar(entrada: EntradaLancamento): EntradaLancamento {
   const enviada = paraApi(entrada);
-  if (destinosAlterados.has(entrada.id)) return enviada;
+  const lista = enviada.destinos ?? [];
+  const removidos = destinosRemovidosNestaAba.get(entrada.id);
+  const apagouNestaAba = Boolean(removidos && removidos.size > 0);
+  if (destinosAlterados.has(entrada.id) && (lista.length > 0 || apagouNestaAba)) return enviada;
   const resto = { ...enviada };
   delete resto.destinos;
   return resto;
@@ -380,6 +389,14 @@ function mesclarDestinos(local: DestinoEntrada[], remoto: DestinoEntrada[]): Des
   const idsRemotos = new Set(remoto.map((destino) => destino.id));
   const rascunhos = local.filter((destino) => !idsRemotos.has(destino.id) && !destinoPersistivel(destino));
   return [...remoto, ...rascunhos];
+}
+
+function destinosDaTela(local: DestinoEntrada[], remoto: DestinoEntrada[], entradaId: string): DestinoEntrada[] {
+  if (!destinosAlterados.has(entradaId)) return mesclarDestinos(local, remoto);
+  const removidos = destinosRemovidosNestaAba.get(entradaId) ?? new Set<string>();
+  const idsLocais = new Set(local.map((destino) => destino.id));
+  const mantidos = remoto.filter((destino) => !removidos.has(destino.id) && !idsLocais.has(destino.id));
+  return [...local.filter((destino) => !removidos.has(destino.id)), ...mantidos];
 }
 
 function mesmaEntrada(a: EntradaLancamento, b: EntradaLancamento): boolean {
@@ -640,8 +657,8 @@ function mesclarEntradas(
           ? { ...entrada, ...feitaDaEntrada(entrada, remota, feitaGuardadas, sujas) }
           : entrada;
       resultado.push(
-        remota && !destinosAlterados.has(entrada.id)
-          ? { ...base, destinos: mesclarDestinos(entrada.destinos ?? [], remota.destinos ?? []) }
+        remota
+          ? { ...base, destinos: destinosDaTela(entrada.destinos ?? [], remota.destinos ?? [], entrada.id) }
           : base,
       );
       vistos.add(entrada.id);
@@ -655,9 +672,7 @@ function mesclarEntradas(
         pago: pagoDaEntrada(entrada, remota),
         observacao: obsDaEntrada(entrada, remota, obsGuardadas, sujas),
         tipoCaixa: tipoCaixaGuardado(entrada, remota, tipoGuardadas, sujas),
-        destinos: destinosAlterados.has(entrada.id)
-          ? (entrada.destinos ?? [])
-          : mesclarDestinos(entrada.destinos ?? [], remota.destinos ?? []),
+        destinos: destinosDaTela(entrada.destinos ?? [], remota.destinos ?? [], entrada.id),
         ...feitaDaEntrada(entrada, remota, feitaGuardadas, sujas),
       });
       vistos.add(entrada.id);
@@ -1493,6 +1508,9 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         setPrevisoes((prev) => prev.filter((item) => item.id !== id));
       },
       removeDestino: (entradaId, destinoId) => {
+        const removidos = destinosRemovidosNestaAba.get(entradaId) ?? new Set<string>();
+        removidos.add(destinoId);
+        destinosRemovidosNestaAba.set(entradaId, removidos);
         marcarDestinosAlterados(entradaId);
         publicar(
           entradasRef.current.map((entrada) =>
