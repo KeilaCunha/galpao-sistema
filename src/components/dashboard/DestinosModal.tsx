@@ -197,6 +197,8 @@ export function DestinosModal({ open, onClose, entrada, dataDestino, descricao, 
                         <input
                           type="number"
                           min={0}
+                          step="any"
+                          inputMode="decimal"
                           className={modalInputClass}
                           value={qtdDestino(destino) ?? ""}
                           onChange={(e) =>

@@ -128,7 +128,7 @@ function CampoPedido({
           : "border-neutral-200 bg-white text-neutral-800 placeholder:text-neutral-400"
       } focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-200`}
       placeholder="—"
-      inputMode="numeric"
+      inputMode="decimal"
       title="Quantidade que este cliente pediu desta mercadoria"
       value={mostrado}
       onFocus={() => {

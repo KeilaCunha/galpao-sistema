@@ -885,6 +885,61 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!apiRemota || statusBanco !== "local") return;
+    let cancelado = false;
+    let ocupado = false;
+    const tentar = async () => {
+      if (ocupado || cancelado || bancoRef.current) return;
+      ocupado = true;
+      try {
+        const ok = await checarBanco();
+        if (cancelado || !ok) return;
+        const dados = await api.get<PacoteSync>("/sync");
+        if (cancelado) return;
+        bancoRef.current = true;
+        registrarVersao(dados.versao);
+        const doBanco = dados.entradas ?? [];
+        const pedidosBanco = dados.pedidos ?? [];
+        lembrarDestinosDoBanco(doBanco);
+        setEntradas((local) => {
+          const prioridade = idsQueATelaSegura();
+          const idsBanco = new Set(doBanco.map((entrada) => entrada.id));
+          protegerAusentes(local, idsBanco, prioridade);
+          const mesclada = completarLinhasVazias(mesclarEntradas(local, doBanco, prioridade), toISODate());
+          entradasRef.current = mesclada;
+          return mesclada;
+        });
+        setPedidos((local) => {
+          const proxima = mesclarPedidos(local, pedidosBanco, idsComPrioridadePedido());
+          pedidosRef.current = proxima;
+          return proxima;
+        });
+        registrarGravadas(doBanco);
+        try {
+          await aplicarExtrasDoBanco(dados);
+        } catch {
+          extrasNoBancoRef.current = false;
+          extrasProntosRef.current = false;
+          carregarExtrasLocais();
+        }
+        if (!cancelado) setStatusBanco("vivo");
+      } catch {
+        bancoRef.current = false;
+      } finally {
+        ocupado = false;
+      }
+    };
+    const id = window.setInterval(() => {
+      void tentar();
+    }, 4000);
+    void tentar();
+    return () => {
+      cancelado = true;
+      window.clearInterval(id);
+    };
+  }, [statusBanco]);
+
   async function gravarListaExtra<T extends { id: string }>(
     caminho: string,
     atuais: T[],

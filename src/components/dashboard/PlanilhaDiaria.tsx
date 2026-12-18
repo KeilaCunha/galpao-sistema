@@ -683,10 +683,24 @@ function CampoQtdVeio({
   const [texto, setTexto] = useState("");
   const mostrado = focado ? texto : qtd && qtd > 0 ? String(qtd) : "";
 
+  function filtrarQtd(valor: string) {
+    const bruto = valor.replace(",", ".");
+    let saida = "";
+    let ponto = false;
+    for (const ch of bruto) {
+      if (ch >= "0" && ch <= "9") saida += ch;
+      else if (ch === "." && !ponto) {
+        saida += ".";
+        ponto = true;
+      }
+    }
+    return saida;
+  }
+
   return (
     <CampoTravado travado={travado && !focado} onLiberar={onLiberar}>
       <input
-        inputMode="numeric"
+        inputMode="decimal"
         className={cellClass}
         value={mostrado}
         placeholder="0"
@@ -696,11 +710,24 @@ function CampoQtdVeio({
           setTexto(qtd && qtd > 0 ? String(qtd) : "");
         }}
         onChange={(e) => {
-          const digitos = e.target.value.replace(/\D/g, "");
-          setTexto(digitos);
-          onChange(digitos === "" ? 0 : Number(digitos));
+          const limpo = filtrarQtd(e.target.value);
+          setTexto(limpo);
+          if (limpo === "" || limpo === "." || limpo.endsWith(".")) {
+            if (limpo === "") onChange(0);
+            return;
+          }
+          const n = Number(limpo);
+          if (Number.isFinite(n)) onChange(n);
         }}
-        onBlur={() => setFocado(false)}
+        onBlur={() => {
+          setFocado(false);
+          if (texto === "" || texto === ".") {
+            onChange(0);
+            return;
+          }
+          const n = Number(texto);
+          if (Number.isFinite(n)) onChange(n);
+        }}
       />
     </CampoTravado>
   );
