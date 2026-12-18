@@ -1,5 +1,5 @@
 import { ChevronDown, ClipboardList, Plus, Scale, Search, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AutorizarModal } from "../auth/AutorizarModal";
 import { CampoTravado } from "../auth/CampoTravado";
@@ -43,6 +43,235 @@ interface PlanilhaDiariaProps {
   data: string;
   linhas: LinhaPlanilha[];
 }
+
+type VisFolha = {
+  produtor: boolean;
+  qtd: boolean;
+  qtdFeita: boolean;
+  mercadoria: boolean;
+  preco: boolean;
+  destino: boolean;
+};
+
+const LinhaDaFolha = memo(function LinhaDaFolha({
+  linha,
+  data,
+  vis,
+  produtores,
+  mercadorias,
+  tipos,
+  travaProdutor,
+  travaQtd,
+  travaMercadoria,
+  travaPreco,
+  editandoTipo,
+  podeDestinos,
+  podeMarcarPago,
+  veResumo,
+  filtroCliente,
+  onProdutor,
+  onQtd,
+  onTipo,
+  onMercadoria,
+  onPreco,
+  onPrecoAa,
+  onPrecoA,
+  onPrecoFraco,
+  onPrecoPerda,
+  onObservacao,
+  onLiberar,
+  onEditarTipo,
+  onProntoTipo,
+  onAbrirDestinos,
+  onResumo,
+  onExcluir,
+}: {
+  assinatura: string;
+  linha: LinhaPlanilha;
+  data: string;
+  vis: VisFolha;
+  produtores: string[];
+  mercadorias: string[];
+  tipos: string[];
+  travaProdutor: boolean;
+  travaQtd: boolean;
+  travaMercadoria: boolean;
+  travaPreco: boolean;
+  editandoTipo: boolean;
+  podeDestinos: boolean;
+  podeMarcarPago: boolean;
+  veResumo: boolean;
+  filtroCliente: string;
+  onProdutor: (valor: string) => void;
+  onQtd: (qtd: number) => void;
+  onTipo: (tipo: string) => void;
+  onMercadoria: (valor: string) => void;
+  onPreco: (valor: number | null) => void;
+  onPrecoAa: (valor: number | null) => void;
+  onPrecoA: (valor: number | null) => void;
+  onPrecoFraco: (valor: number | null) => void;
+  onPrecoPerda: (valor: number | null) => void;
+  onObservacao: (valor: string) => void;
+  onLiberar: (campos: CampoTrava[]) => void;
+  onEditarTipo: () => void;
+  onProntoTipo: () => void;
+  onAbrirDestinos: () => void;
+  onResumo: () => void;
+  onExcluir: () => void;
+}) {
+  const resumo = resumoQtdFeita(linha);
+  const qtdsPreco = qtdsPrecoDaFeita(linha);
+  const destinosFolha = destinosDaFolha(linha, data);
+  const destinosDia = destinosFolha.filter((destino) =>
+    filtroCliente.trim() ? correspondeCliente(destino, filtroCliente) : true,
+  );
+  const destinosChip = destinosVisiveis(destinosDia, linha.feitaPerda);
+  const status = statusQtdFeita(linha.qtd, resumo);
+  const sobra = calcularSobra(linha.qtd, resumo);
+  const reserva = destinosFolha
+    .filter((destino) => destinoEhSobra(destino))
+    .reduce((soma, destino) => soma + (qtdDestino(destino) ?? 0), 0);
+  const rendeu = calcularRendimento(linha.qtd, resumo, reserva);
+  const linhaPaga = podeMarcarPago && Boolean(linha.pago);
+  return (
+    <tr className={`border-b-4 border-neutral-600 last:border-0${linhaPaga ? " bg-[#b7e6c8] dark:bg-[#1f5c38]" : ""}`}>
+      {vis.produtor && (
+        <td className="p-1 align-top">
+          <CampoTravado travado={travaProdutor} onLiberar={() => onLiberar(["produtor"])}>
+            <Autocomplete
+              compact
+              tipoItem="fornecedor"
+              value={linha.produtor}
+              onChange={onProdutor}
+              sugestoes={produtores}
+              placeholder="Produtor"
+              disabled={travaProdutor}
+            />
+          </CampoTravado>
+        </td>
+      )}
+      {vis.qtd && (
+        <td className="p-1 align-top">
+          <div className="leading-tight">
+            <CampoQtdVeio qtd={linha.qtd} travado={travaQtd} onLiberar={() => onLiberar(["qtd"])} onChange={onQtd} />
+            <CampoTipoCaixa
+              tipo={tipoCaixaDaEntrada(linha)}
+              tipos={tipos}
+              editando={editandoTipo}
+              disabled={travaQtd}
+              onEditar={onEditarTipo}
+              onPronto={onProntoTipo}
+              onChange={onTipo}
+            />
+          </div>
+        </td>
+      )}
+      {vis.qtdFeita && (
+        <td className="p-1 align-top">
+          {status === "vazio" ? (
+            <div className="flex h-9 items-center gap-1">
+              <span className="text-neutral-300">—</span>
+            </div>
+          ) : (
+            <div className="leading-tight">
+              <p className="font-semibold text-neutral-800">
+                {ehTomate(linha.mercadoria) ? (
+                  <QtdFeitaTomate linha={linha} />
+                ) : (
+                  <>
+                    {resumo.boa}
+                    {resumo.fraca > 0 && (
+                      <span className="text-warning-600">
+                        {" + "}
+                        {resumo.fraca}
+                        <sup className="text-[10px]">fr</sup>
+                      </span>
+                    )}
+                    {resumo.perda > 0 && <span className="text-danger-500"> + {resumo.perda} perda</span>}
+                  </>
+                )}
+              </p>
+              {status === "parcial" && <p className="mt-0.5 text-xs font-medium text-danger-500">falta fazer {sobra}</p>}
+              {(status === "completo" || status === "excedente") && (
+                <SeloCompleto mostrarResumo={veResumo} onResumo={onResumo} />
+              )}
+              {rendeu > 0 && (
+                <p className="text-xs font-medium text-brand-600">
+                  rendeu {rendeu} {rendeu === 1 ? "caixa" : "caixas"}
+                </p>
+              )}
+            </div>
+          )}
+        </td>
+      )}
+      {vis.mercadoria && (
+        <td className="p-1 align-top">
+          <CampoTravado travado={travaMercadoria} onLiberar={() => onLiberar(["mercadoria"])}>
+            <Autocomplete
+              compact
+              tipoItem="produto"
+              value={linha.mercadoria}
+              onChange={onMercadoria}
+              sugestoes={mercadorias}
+              placeholder="Mercadoria"
+              disabled={travaMercadoria}
+            />
+          </CampoTravado>
+        </td>
+      )}
+      {vis.preco && (
+        <td className="p-1 align-top">
+          <CampoTravado travado={travaPreco} onLiberar={() => onLiberar(["preco"])}>
+            <PrecosDaFeita
+              boa={qtdsPreco.boa}
+              aa={qtdsPreco.aa}
+              a={qtdsPreco.a}
+              fraca={qtdsPreco.fraca}
+              perda={qtdsPreco.perda}
+              preco={linha.preco}
+              precoAa={linha.precoAa}
+              precoA={linha.precoA}
+              precoFraco={linha.precoFraco}
+              precoPerda={linha.precoPerda}
+              onPreco={onPreco}
+              onPrecoAa={onPrecoAa}
+              onPrecoA={onPrecoA}
+              onPrecoFraco={onPrecoFraco}
+              onPrecoPerda={onPrecoPerda}
+            />
+          </CampoTravado>
+        </td>
+      )}
+      {vis.destino && (
+        <td className="min-w-0 px-1.5 py-1.5 align-top">
+          <div className="flex min-h-[36px] min-w-0 flex-wrap items-start gap-1">
+            <div
+              className="flex min-h-[36px] min-w-[8rem] flex-1 cursor-pointer flex-wrap items-center gap-1 rounded-lg p-1 transition hover:bg-neutral-50"
+              onClick={onAbrirDestinos}
+              title={podeDestinos ? "Clique para informar destinos" : "Sem acesso aos destinos"}
+            >
+              <DestinoChips destinos={destinosChip} />
+              {destinosChip.length === 0 && <span className="text-xs text-neutral-400">+ destino</span>}
+            </div>
+            <CampoObservacao value={linha.observacao ?? ""} onChange={onObservacao} />
+          </div>
+        </td>
+      )}
+      <td className="p-1 text-center align-top">
+        <div className="flex items-start justify-end gap-1">
+          {!vis.destino && <CampoObservacao value={linha.observacao ?? ""} onChange={onObservacao} />}
+          <button
+            type="button"
+            onClick={onExcluir}
+            className="rounded-lg p-1.5 text-neutral-300 hover:bg-danger-50 hover:text-danger-500"
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+}, (antes, depois) => antes.assinatura === depois.assinatura);
 
 export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
   const { entradas, addEntrada, updateEntrada, removeEntrada, garantirLinhasDoDia, entradaGravada, tiposCaixa, pedidos } = usePlanilha();
@@ -207,188 +436,88 @@ export function PlanilhaDiaria({ data, linhas }: PlanilhaDiariaProps) {
           </thead>
           <tbody>
             {linhasVisiveis.map((linha) => {
-              const resumo = resumoQtdFeita(linha);
-              const qtdsPreco = qtdsPrecoDaFeita(linha);
-              const destinosFolha = destinosDaFolha(linha, data);
-              const destinosDia = destinosFolha.filter((destino) =>
-                filtroCliente.trim() ? correspondeCliente(destino, filtroCliente) : true,
-              );
-              const destinosChip = destinosVisiveis(destinosDia, linha.feitaPerda);
-              const status = statusQtdFeita(linha.qtd, resumo);
-              const sobra = calcularSobra(linha.qtd, resumo);
-              const reserva = destinosFolha
-                .filter((destino) => destinoEhSobra(destino))
-                .reduce((soma, destino) => soma + (qtdDestino(destino) ?? 0), 0);
-              const rendeu = calcularRendimento(linha.qtd, resumo, reserva);
-              const linhaPaga = podeMarcarPago && Boolean(linha.pago);
+              const assinatura = JSON.stringify([
+                linha.id,
+                linha.produtor,
+                linha.qtd,
+                linha.mercadoria,
+                linha.preco,
+                linha.precoAa,
+                linha.precoA,
+                linha.precoFraco,
+                linha.precoPerda,
+                linha.pago,
+                linha.feitaBoa,
+                linha.feitaAa,
+                linha.feitaA,
+                linha.feitaFraca,
+                linha.feitaPerda,
+                linha.observacao,
+                linha.tipoCaixa,
+                linha.destinos,
+                filtroCliente,
+                editandoTipoId === linha.id,
+                travado(linha.id, "produtor"),
+                travado(linha.id, "qtd"),
+                travado(linha.id, "mercadoria"),
+                travado(linha.id, "preco"),
+                pode("destinos"),
+                podeMarcarPago,
+                veResumo,
+                Boolean(entradaGravada(linha.id)),
+                produtores.length,
+                mercadorias.length,
+                tiposCaixa.length,
+              ]);
               return (
-                <tr key={linha.id} className={`border-b-4 border-neutral-600 last:border-0${linhaPaga ? " bg-[#b7e6c8] dark:bg-[#1f5c38]" : ""}`}>
-                  {vis.produtor && (
-                  <td className="p-1 align-top">
-                    <CampoTravado travado={travado(linha.id, "produtor")} onLiberar={() => setPedido({ id: linha.id, campos: ["produtor"] })}>
-                      <Autocomplete
-                        compact
-                        tipoItem="fornecedor"
-                        value={linha.produtor}
-                        onChange={(produtor) => updateEntrada(linha.id, { produtor })}
-                        sugestoes={produtores}
-                        placeholder="Produtor"
-                        disabled={travado(linha.id, "produtor")}
-                      />
-                    </CampoTravado>
-                  </td>
-                  )}
-                  {vis.qtd && (
-                  <td className="p-1 align-top">
-                    <div className="leading-tight">
-                      <CampoQtdVeio
-                        qtd={linha.qtd}
-                        travado={travado(linha.id, "qtd")}
-                        onLiberar={() => setPedido({ id: linha.id, campos: ["qtd"] })}
-                        onChange={(qtd) => updateEntrada(linha.id, { qtd })}
-                      />
-                        <CampoTipoCaixa
-                          tipo={tipoCaixaDaEntrada(linha)}
-                          tipos={nomesTipoCaixa(tiposCaixa)}
-                          editando={editandoTipoId === linha.id}
-                          disabled={travado(linha.id, "qtd")}
-                          onEditar={() => setEditandoTipoId(linha.id)}
-                          onPronto={() => setEditandoTipoId(null)}
-                          onChange={(tipoCaixa) => {
-                            updateEntrada(linha.id, { tipoCaixa });
-                            setEditandoTipoId(null);
-                          }}
-                        />
-                    </div>
-                  </td>
-                  )}
-                  {vis.qtdFeita && (
-                  <td className="p-1 align-top">
-                    {status === "vazio" ? (
-                      <div className="flex h-9 items-center gap-1">
-                        <span className="text-neutral-300">—</span>
-                      </div>
-                    ) : (
-                      <div className="leading-tight">
-                        <p className="font-semibold text-neutral-800">
-                          {ehTomate(linha.mercadoria) ? (
-                            <QtdFeitaTomate linha={linha} />
-                          ) : (
-                            <>
-                              {resumo.boa}
-                              {resumo.fraca > 0 && (
-                                <span className="text-warning-600">
-                                  {" + "}{resumo.fraca}
-                                  <sup className="text-[10px]">fr</sup>
-                                </span>
-                              )}
-                              {resumo.perda > 0 && (
-                                <span className="text-danger-500"> + {resumo.perda} perda</span>
-                              )}
-                            </>
-                          )}
-                        </p>
-                        {status === "parcial" && (
-                          <p className="mt-0.5 text-xs font-medium text-danger-500">falta fazer {sobra}</p>
-                        )}
-                        {(status === "completo" || status === "excedente") && (
-                          <SeloCompleto mostrarResumo={veResumo} onResumo={() => setResumoId(linha.id)} />
-                        )}
-                        {rendeu > 0 && (
-                          <p className="text-xs font-medium text-brand-600">
-                            rendeu {rendeu} {rendeu === 1 ? "caixa" : "caixas"}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </td>
-                  )}
-                  {vis.mercadoria && (
-                  <td className="p-1 align-top">
-                    <CampoTravado travado={travado(linha.id, "mercadoria")} onLiberar={() => setPedido({ id: linha.id, campos: ["mercadoria"] })}>
-                      <Autocomplete
-                        compact
-                        tipoItem="produto"
-                        value={linha.mercadoria}
-                        onChange={(mercadoria) => updateEntrada(linha.id, { mercadoria })}
-                        sugestoes={mercadorias}
-                        placeholder="Mercadoria"
-                        disabled={travado(linha.id, "mercadoria")}
-                      />
-                    </CampoTravado>
-                  </td>
-                  )}
-                  {vis.preco && (
-                  <td className="p-1 align-top">
-                    <CampoTravado travado={travado(linha.id, "preco")} onLiberar={() => setPedido({ id: linha.id, campos: ["preco"] })}>
-                      <PrecosDaFeita
-                        boa={qtdsPreco.boa}
-                        aa={qtdsPreco.aa}
-                        a={qtdsPreco.a}
-                        fraca={qtdsPreco.fraca}
-                        perda={qtdsPreco.perda}
-                        preco={linha.preco}
-                        precoAa={linha.precoAa}
-                        precoA={linha.precoA}
-                        precoFraco={linha.precoFraco}
-                        precoPerda={linha.precoPerda}
-                        onPreco={(preco) => updateEntrada(linha.id, { preco })}
-                        onPrecoAa={(precoAa) => updateEntrada(linha.id, { precoAa })}
-                        onPrecoA={(precoA) => updateEntrada(linha.id, { precoA })}
-                        onPrecoFraco={(precoFraco) => updateEntrada(linha.id, { precoFraco })}
-                        onPrecoPerda={(precoPerda) => updateEntrada(linha.id, { precoPerda })}
-                      />
-                    </CampoTravado>
-                  </td>
-                  )}
-                  {vis.destino && (
-                  <td className="min-w-0 px-1.5 py-1.5 align-top">
-                    <div className="flex min-h-[36px] min-w-0 flex-wrap items-start gap-1">
-                      <div
-                        className="flex min-h-[36px] min-w-[8rem] flex-1 cursor-pointer flex-wrap items-center gap-1 rounded-lg p-1 transition hover:bg-neutral-50"
-                        onClick={() => {
-                          if (!pode("destinos")) return;
-                          setEditandoId(linha.id);
-                        }}
-                        title={pode("destinos") ? "Clique para informar destinos" : "Sem acesso aos destinos"}
-                      >
-                        <DestinoChips destinos={destinosChip} />
-                        {destinosChip.length === 0 && (
-                          <span className="text-xs text-neutral-400">+ destino</span>
-                        )}
-                      </div>
-                      <CampoObservacao
-                        value={linha.observacao ?? ""}
-                        onChange={(observacao) => updateEntrada(linha.id, { observacao })}
-                      />
-                    </div>
-                  </td>
-                  )}
-                  <td className="p-1 text-center align-top">
-                    <div className="flex items-start justify-end gap-1">
-                      {!vis.destino && (
-                        <CampoObservacao
-                          value={linha.observacao ?? ""}
-                          onChange={(observacao) => updateEntrada(linha.id, { observacao })}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const gravada = entradaGravada(linha.id);
-                          if (gravada && !ehResponsavel(usuario) && !modoLivre) {
-                            showInfo("Lançamento gravado: só o responsável apaga a linha.");
-                            return;
-                          }
-                          setExcluirId(linha.id);
-                        }}
-                        className="rounded-lg p-1.5 text-neutral-300 hover:bg-danger-50 hover:text-danger-500"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+                <LinhaDaFolha
+                  key={linha.id}
+                  assinatura={assinatura}
+                  linha={linha}
+                  data={data}
+                  vis={vis}
+                  produtores={produtores}
+                  mercadorias={mercadorias}
+                  tipos={nomesTipoCaixa(tiposCaixa)}
+                  travaProdutor={travado(linha.id, "produtor")}
+                  travaQtd={travado(linha.id, "qtd")}
+                  travaMercadoria={travado(linha.id, "mercadoria")}
+                  travaPreco={travado(linha.id, "preco")}
+                  editandoTipo={editandoTipoId === linha.id}
+                  podeDestinos={pode("destinos")}
+                  podeMarcarPago={podeMarcarPago}
+                  veResumo={veResumo}
+                  filtroCliente={filtroCliente}
+                  onProdutor={(produtor) => updateEntrada(linha.id, { produtor })}
+                  onQtd={(qtd) => updateEntrada(linha.id, { qtd })}
+                  onTipo={(tipoCaixa) => {
+                    updateEntrada(linha.id, { tipoCaixa });
+                    setEditandoTipoId(null);
+                  }}
+                  onMercadoria={(mercadoria) => updateEntrada(linha.id, { mercadoria })}
+                  onPreco={(preco) => updateEntrada(linha.id, { preco })}
+                  onPrecoAa={(precoAa) => updateEntrada(linha.id, { precoAa })}
+                  onPrecoA={(precoA) => updateEntrada(linha.id, { precoA })}
+                  onPrecoFraco={(precoFraco) => updateEntrada(linha.id, { precoFraco })}
+                  onPrecoPerda={(precoPerda) => updateEntrada(linha.id, { precoPerda })}
+                  onObservacao={(observacao) => updateEntrada(linha.id, { observacao })}
+                  onLiberar={(campos) => setPedido({ id: linha.id, campos })}
+                  onEditarTipo={() => setEditandoTipoId(linha.id)}
+                  onProntoTipo={() => setEditandoTipoId(null)}
+                  onAbrirDestinos={() => {
+                    if (!pode("destinos")) return;
+                    setEditandoId(linha.id);
+                  }}
+                  onResumo={() => setResumoId(linha.id)}
+                  onExcluir={() => {
+                    const gravada = entradaGravada(linha.id);
+                    if (gravada && !ehResponsavel(usuario) && !modoLivre) {
+                      showInfo("Lançamento gravado: só o responsável apaga a linha.");
+                      return;
+                    }
+                    setExcluirId(linha.id);
+                  }}
+                />
               );
             })}
             {filtrando && linhasVisiveis.length === 0 && (

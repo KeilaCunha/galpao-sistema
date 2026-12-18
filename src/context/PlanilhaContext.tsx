@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, apiRemota, checarBanco, consumirLiberacao, ErroApi, putAoSair, tokenLiberacao } from "../api/http";
 import {
   idsPendentes,
@@ -698,25 +698,25 @@ function mesclarEntradas(
         remota && !editandoFeitaAqui
           ? { ...entrada, ...feitaDaEntrada(entrada, remota, feitaGuardadas, sujas) }
           : entrada;
-      resultado.push(
-        remota
-          ? { ...base, destinos: destinosDaTela(entrada.destinos ?? [], remota.destinos ?? [], entrada.id) }
-          : base,
-      );
+      const montada = remota
+        ? { ...base, destinos: destinosDaTela(entrada.destinos ?? [], remota.destinos ?? [], entrada.id) }
+        : base;
+      resultado.push(mesmaEntrada(entrada, montada) ? entrada : montada);
       vistos.add(entrada.id);
       continue;
     }
     const remota = remotoPorId.get(entrada.id);
     if (remota) {
       esquecerCriada(entrada.id);
-      resultado.push({
+      const montada = {
         ...remota,
         pago: pagoDaEntrada(entrada, remota),
         observacao: obsDaEntrada(entrada, remota, obsGuardadas, sujas),
         tipoCaixa: tipoCaixaGuardado(entrada, remota, tipoGuardadas, sujas),
         destinos: destinosDaTela(entrada.destinos ?? [], remota.destinos ?? [], entrada.id),
         ...feitaDaEntrada(entrada, remota, feitaGuardadas, sujas),
-      });
+      };
+      resultado.push(mesmaEntrada(entrada, montada) ? entrada : montada);
       vistos.add(entrada.id);
       continue;
     }
@@ -884,10 +884,12 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     protegerAusentes(entradasRef.current, idsBanco, prioridade);
     const mesclada = mesclarEntradas(entradasRef.current, pacote.entradas, prioridade);
     entradasRef.current = mesclada;
-    setEntradas(mesclada);
     const pedidosMesclados = mesclarPedidos(pedidosRef.current, pacote.pedidos ?? [], idsComPrioridadePedido());
     pedidosRef.current = pedidosMesclados;
-    setPedidos(pedidosMesclados);
+    startTransition(() => {
+      setEntradas(mesclada);
+      setPedidos(pedidosMesclados);
+    });
     return { entradas: mesclada, pedidos: pedidosMesclados };
   }
 
