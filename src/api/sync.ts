@@ -1,4 +1,5 @@
 import type {
+  AjusteRelatorio,
   Anotacao,
   Classificacao,
   Cliente,
@@ -24,6 +25,7 @@ export type PacoteSync = {
   previsoes?: PrevisaoFornecedor[];
   caixas?: MovimentoCaixa[];
   tiposCaixa?: TipoCaixa[];
+  ajustesRelatorio?: AjusteRelatorio[];
 };
 
 type Ouvinte = (pacote: PacoteSync) => void;

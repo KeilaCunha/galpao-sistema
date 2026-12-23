@@ -1,4 +1,4 @@
-import { FileDown, HardDriveDownload } from "lucide-react";
+import { HardDriveDownload, Printer } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { baixarBackup } from "../../api/http";
 import { AutorizarModal } from "../auth/AutorizarModal";
@@ -7,10 +7,13 @@ import { useAuth } from "../../context/AuthContext";
 import { useData } from "../../context/DataContext";
 import { usePlanilha } from "../../context/PlanilhaContext";
 import { useToast } from "../../context/ToastContext";
+import type { AjusteRelatorio } from "../../types";
 import type { CampoTrava } from "../../utils/permissoes";
 import { campoTravado, ehResponsavel } from "../../utils/permissoes";
+import { ehTomate } from "../../utils/classificacao";
 import {
   calcularSobra,
+  classesFeitaTomate,
   destinosVisiveis,
   partesFeitoFolha,
   partesFeitoTotais,
@@ -56,17 +59,124 @@ type AjusteImpressao = Partial<
 
 const CHAVE_AJUSTE_IMPRESSAO = "relatorio-impressao-v1";
 
+function soPrecosImpressao(ajuste: AjusteImpressao | undefined): AjusteImpressao {
+  if (!ajuste) return {};
+  const precos: AjusteImpressao = {};
+  if (ajuste.preco !== undefined) precos.preco = ajuste.preco;
+  if (ajuste.precoFraco !== undefined) precos.precoFraco = ajuste.precoFraco;
+  if (ajuste.precoAa !== undefined) precos.precoAa = ajuste.precoAa;
+  if (ajuste.precoA !== undefined) precos.precoA = ajuste.precoA;
+  if (ajuste.precoPerda !== undefined) precos.precoPerda = ajuste.precoPerda;
+  return precos;
+}
+
 function lerAjustesImpressao(): Record<string, AjusteImpressao> {
   try {
     const bruto = sessionStorage.getItem(CHAVE_AJUSTE_IMPRESSAO);
     if (!bruto) return {};
     const lido = JSON.parse(bruto) as unknown;
     if (!lido || typeof lido !== "object" || Array.isArray(lido)) return {};
-    return lido as Record<string, AjusteImpressao>;
+    const limpo: Record<string, AjusteImpressao> = {};
+    for (const [id, ajuste] of Object.entries(lido as Record<string, AjusteImpressao>)) {
+      limpo[id] = soPrecosImpressao(ajuste);
+    }
+    return limpo;
   } catch {
     return {};
   }
 }
+
+function combinarAjustesRelatorio(
+  precos: Record<string, AjusteImpressao>,
+  feitas: Record<string, AjusteRelatorio>,
+): Record<string, AjusteImpressao> {
+  const ids = new Set([...Object.keys(precos), ...Object.keys(feitas)]);
+  const combinados: Record<string, AjusteImpressao> = {};
+  for (const id of ids) {
+    const feita = feitas[id];
+    combinados[id] = {
+      ...soPrecosImpressao(precos[id]),
+      ...(feita
+        ? {
+            feitaBoa: feita.feitaBoa,
+            feitaAa: feita.feitaAa,
+            feitaA: feita.feitaA,
+            feitaFraca: feita.feitaFraca,
+            feitaPerda: feita.feitaPerda,
+          }
+        : {}),
+    };
+  }
+  return combinados;
+}
+
+function argsFeita(linha: LinhaFornecedor) {
+  return {
+    mercadoria: linha.mercadoria,
+    destinos: linha.destinosFeito,
+    qtd: linha.veio,
+    feitaBoa: linha.feitaBoa,
+    feitaAa: linha.feitaAa,
+    feitaA: linha.feitaA,
+    feitaFraca: linha.feitaFraca,
+    feitaPerda: linha.feitaPerda,
+    rendimentoExtra: linha.rendimentoExtra,
+  };
+}
+
+function feitaExibida(linha: LinhaFornecedor): Omit<AjusteRelatorio, "entradaId"> {
+  if (ehTomate(linha.mercadoria)) {
+    const classes = classesFeitaTomate({
+      destinos: linha.destinosFeito,
+      qtd: linha.veio,
+      feitaBoa: linha.feitaBoa,
+      feitaAa: linha.feitaAa,
+      feitaA: linha.feitaA,
+      feitaFraca: linha.feitaFraca,
+      feitaPerda: linha.feitaPerda,
+      rendimentoExtra: linha.rendimentoExtra,
+    });
+    return {
+      feitaBoa: classes.bom,
+      feitaAa: classes.aa,
+      feitaA: classes.a,
+      feitaFraca: classes.fr,
+      feitaPerda: classes.perda,
+    };
+  }
+  const resumo = resumoQtdFeita(argsFeita(linha));
+  return {
+    feitaBoa: resumo.boa,
+    feitaAa: null,
+    feitaA: null,
+    feitaFraca: resumo.fraca,
+    feitaPerda: resumo.perda,
+  };
+}
+
+function mesmaFeita(
+  a: Omit<AjusteRelatorio, "entradaId">,
+  b: Omit<AjusteRelatorio, "entradaId">,
+) {
+  return (
+    (a.feitaBoa ?? null) === (b.feitaBoa ?? null) &&
+    (a.feitaAa ?? null) === (b.feitaAa ?? null) &&
+    (a.feitaA ?? null) === (b.feitaA ?? null) &&
+    (a.feitaFraca ?? null) === (b.feitaFraca ?? null) &&
+    (a.feitaPerda ?? null) === (b.feitaPerda ?? null)
+  );
+}
+
+function mapaLinhas(relatorio: RelatorioFornecedor): Record<string, LinhaFornecedor> {
+  const mapa: Record<string, LinhaFornecedor> = {};
+  for (const grupo of relatorio.grupos) {
+    for (const linha of grupo.linhas) {
+      if (!mapa[linha.id] || !linha.vendaDaSobra) mapa[linha.id] = linha;
+    }
+  }
+  return mapa;
+}
+
 function aplicarAjustesImpressao(
   relatorio: RelatorioFornecedor,
   ajustes: Record<string, AjusteImpressao>,
@@ -78,6 +188,7 @@ function aplicarAjustesImpressao(
       const ajuste = ajustes[linha.id];
       if (!ajuste) return linha;
       mudou = true;
+      if (linha.vendaDaSobra) return { ...linha, ...soPrecosImpressao(ajuste) };
       return { ...linha, ...ajuste };
     });
     if (!mudou) return grupo;
@@ -106,7 +217,7 @@ function aplicarAjustesImpressao(
 }
 
 export function RelatoriosPainel({ dia }: { dia: string }) {
-  const { entradas, usandoBanco, atualizarAgora } = usePlanilha();
+  const { entradas, usandoBanco, atualizarAgora, ajustesRelatorio } = usePlanilha();
   const { fornecedores, produtos, clientes } = useData();
   const { showSuccess, showError } = useToast();
   const [baixando, setBaixando] = useState(false);
@@ -138,14 +249,23 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
     () => montarRelatorioOperacao(entradasFiltradas, inicio, fim),
     [entradasFiltradas, inicio, fim],
   );
-  const fornecedor = useMemo(
-    () => aplicarAjustesImpressao(montarRelatorioFornecedor(entradasFiltradas, inicio, fim), ajustesImpressao),
-    [entradasFiltradas, inicio, fim, ajustesImpressao],
+  const fornecedorBase = useMemo(
+    () => montarRelatorioFornecedor(entradasFiltradas, inicio, fim),
+    [entradasFiltradas, inicio, fim],
   );
+  const ajustesCombinados = useMemo(
+    () => combinarAjustesRelatorio(ajustesImpressao, ajustesRelatorio),
+    [ajustesImpressao, ajustesRelatorio],
+  );
+  const fornecedor = useMemo(
+    () => aplicarAjustesImpressao(fornecedorBase, ajustesCombinados),
+    [fornecedorBase, ajustesCombinados],
+  );
+  const linhasFolha = useMemo(() => mapaLinhas(fornecedorBase), [fornecedorBase]);
 
   function ajustarImpressao(id: string, patch: AjusteImpressao) {
     setAjustesImpressao((prev) => {
-      const proximo = { ...prev, [id]: { ...prev[id], ...patch } };
+      const proximo = { ...prev, [id]: soPrecosImpressao({ ...prev[id], ...patch }) };
       sessionStorage.setItem(CHAVE_AJUSTE_IMPRESSAO, JSON.stringify(proximo));
       return proximo;
     });
@@ -155,14 +275,34 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
     [entradasFiltradas, ate, fornecedorSel],
   );
 
+  function focarCampo(seletor: string) {
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLInputElement>(seletor)?.focus();
+    });
+  }
+
   return (
     <div className="flex flex-col gap-5">
       <div className="rounded-2xl border border-neutral-200 bg-white p-5">
         <div className="flex flex-wrap items-end gap-4">
-          {tipo !== "sobra" && <DatePicker label="De" value={de} onChange={setDe} />}
-          <DatePicker label={tipo === "sobra" ? "Posição em" : "Até"} value={ate} onChange={setAte} />
+          {tipo !== "sobra" && (
+            <DatePicker
+              label="De"
+              value={de}
+              onChange={setDe}
+              campoNav="de"
+              onEnter={() => focarCampo("input[data-nav-data='ate']")}
+            />
+          )}
+          <DatePicker
+            label={tipo === "sobra" ? "Posição em" : "Até"}
+            value={ate}
+            onChange={setAte}
+            campoNav="ate"
+            onEnter={() => focarCampo("[data-relatorio-fornecedor] input")}
+          />
 
-          <div className="w-[16rem]">
+          <div className="w-[16rem]" data-relatorio-fornecedor="">
             <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-neutral-400">Fornecedor</p>
             <Autocomplete
               tipoItem="fornecedor"
@@ -207,7 +347,7 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
           </div>
 
           <Button
-            icon={<FileDown size={16} />}
+            icon={<Printer size={16} />}
             disabled={gerando}
             onClick={() => {
               void (async () => {
@@ -224,7 +364,10 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
                   if (tipo === "operacao") imprimirRelatorioOperacao(montarRelatorioOperacao(lista, inicio, fim));
                   else if (tipo === "fornecedor") {
                     imprimirRelatorioFornecedor(
-                      aplicarAjustesImpressao(montarRelatorioFornecedor(lista, inicio, fim), ajustesImpressao),
+                      aplicarAjustesImpressao(
+                        montarRelatorioFornecedor(lista, inicio, fim),
+                        combinarAjustesRelatorio(ajustesImpressao, fresco.ajustesRelatorio ?? ajustesRelatorio),
+                      ),
                     );
                   }
                   else imprimirRelatorioSobra(montarRelatorioSobra(lista, ate, fornecedorSel || undefined));
@@ -234,7 +377,7 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
               })();
             }}
           >
-            Gerar PDF
+            {gerando ? "Preparando…" : "Imprimir"}
           </Button>
           <Button
             variant="outline"
@@ -290,8 +433,10 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
         </div>
         <p className="mt-3 text-xs text-neutral-400">
           {tipo === "sobra"
-            ? "A sobra é o que ainda está no estoque nesse dia, igual na aba Sobras. Digite o fornecedor se quiser só o dele."
-            : "Digite a data ou use as setas duplas do calendário para voltar um ano. Digite o fornecedor para filtrar. O backup guarda a folha inteira para reabrir depois."}
+            ? "Digite a data e aperte Enter para ir ao fornecedor. A sobra é o que ainda está no estoque nesse dia, igual na aba Sobras. Digite o fornecedor se quiser só o dele."
+            : tipo === "fornecedor"
+              ? "Digite a data e aperte Enter para ir ao próximo campo. Na coluna Feito, clique em Editar ao lado da quantidade para ajustar só deste relatório. A folha do dia continua com o que entrou e o que saiu. Na tela aparece que foi alterado; na impressão sai só o número novo."
+              : "Digite a data e aperte Enter para ir ao próximo campo. Use as setas duplas do calendário para voltar um ano. Digite o fornecedor para filtrar. O backup guarda a folha inteira para reabrir depois."}
         </p>
         {fornecedorSel && tipo !== "sobra" && sobra.total > 0 ? (
           <button
@@ -307,7 +452,12 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
       {tipo === "operacao" ? (
         <PreviewOperacao relatorio={operacao} />
       ) : tipo === "fornecedor" ? (
-        <PreviewFornecedor relatorio={fornecedor} nome={fornecedorSel} onAjustar={ajustarImpressao} />
+        <PreviewFornecedor
+          relatorio={fornecedor}
+          linhasFolha={linhasFolha}
+          nome={fornecedorSel}
+          onAjustar={ajustarImpressao}
+        />
       ) : (
         <PreviewSobra relatorio={sobra} nome={fornecedorSel} />
       )}
@@ -390,14 +540,16 @@ function PreviewOperacao({ relatorio }: { relatorio: ReturnType<typeof montarRel
 
 function PreviewFornecedor({
   relatorio,
+  linhasFolha,
   nome,
   onAjustar,
 }: {
   relatorio: ReturnType<typeof montarRelatorioFornecedor>;
+  linhasFolha: Record<string, LinhaFornecedor>;
   nome: string;
   onAjustar: (id: string, patch: AjusteImpressao) => void;
 }) {
-  const { updateEntrada, entradaGravada } = usePlanilha();
+  const { updateEntrada, entradaGravada, salvarAjusteRelatorio, limparAjusteRelatorio } = usePlanilha();
   const { usuario, travas, modoLivre, estaLiberado } = useAuth();
   const podeMarcarPago = ehResponsavel(usuario) || modoLivre;
   const [pedido, setPedido] = useState<{ id: string; campos: CampoTrava[] } | null>(null);
@@ -461,11 +613,10 @@ function PreviewFornecedor({
               </thead>
               <tbody>
                 {grupo.linhas.map((linha, i) => {
-                  const mudaData = i > 0 && grupo.linhas[i - 1].data !== linha.data;
                   const destinosChip = destinosVisiveis(linha.destinos, linha.feitaPerda);
                   return (
                   <Fragment key={linha.id}>
-                  {mudaData && (
+                  {i > 0 && (
                     <tr aria-hidden>
                       <td colSpan={5} className="h-0 border-t-[3px] border-neutral-900 p-0" />
                     </tr>
@@ -502,7 +653,12 @@ function PreviewFornecedor({
                     </td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left tabular-nums">{linha.veio}</td>
                     <td className="border-l border-neutral-300 px-3 py-2.5 text-left align-top">
-                      <FeitoFolha linha={linha} />
+                      <FeitoRelatorio
+                        linha={linha}
+                        original={linhasFolha[linha.id]}
+                        onSalvar={(patch) => salvarAjusteRelatorio(linha.id, patch)}
+                        onLimpar={() => limparAjusteRelatorio(linha.id)}
+                      />
                     </td>
                     <td className="w-px whitespace-nowrap border-l border-neutral-300 px-3 py-2.5 text-left">
                       <CampoTravado
@@ -811,6 +967,171 @@ function MarcacaoFeito({ partes }: { partes: ParteFeitoFolha[] }) {
         </span>
       ))}
     </>
+  );
+}
+
+function textoQtd(valor: number | null | undefined) {
+  if (valor == null || !Number.isFinite(valor)) return "";
+  return valor.toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+}
+
+function FeitoRelatorio({
+  linha,
+  original,
+  onSalvar,
+  onLimpar,
+}: {
+  linha: LinhaFornecedor;
+  original?: LinhaFornecedor;
+  onSalvar: (patch: Omit<AjusteRelatorio, "entradaId">) => Promise<void>;
+  onLimpar: () => Promise<void>;
+}) {
+  const folha = original ?? linha;
+  const exibida = feitaExibida(linha);
+  const daFolha = feitaExibida(folha);
+  const alterado = !linha.vendaDaSobra && !mesmaFeita(exibida, daFolha);
+  const tomate = ehTomate(linha.mercadoria);
+  const [rascunho, setRascunho] = useState({
+    feitaBoa: textoQtd(exibida.feitaBoa),
+    feitaAa: textoQtd(exibida.feitaAa),
+    feitaA: textoQtd(exibida.feitaA),
+    feitaFraca: textoQtd(exibida.feitaFraca),
+    feitaPerda: textoQtd(exibida.feitaPerda),
+  });
+  const [salvando, setSalvando] = useState(false);
+  const [editando, setEditando] = useState(false);
+
+  useEffect(() => {
+    setRascunho({
+      feitaBoa: textoQtd(exibida.feitaBoa),
+      feitaAa: textoQtd(exibida.feitaAa),
+      feitaA: textoQtd(exibida.feitaA),
+      feitaFraca: textoQtd(exibida.feitaFraca),
+      feitaPerda: textoQtd(exibida.feitaPerda),
+    });
+  }, [exibida.feitaBoa, exibida.feitaAa, exibida.feitaA, exibida.feitaFraca, exibida.feitaPerda]);
+
+  async function gravar() {
+    if (linha.vendaDaSobra || salvando) return;
+    const lido = (texto: string, atual: number | null | undefined) => {
+      if (!texto.trim()) return atual ?? 0;
+      const n = parsePreco(texto);
+      return n == null ? (atual ?? 0) : Math.max(0, n);
+    };
+    const patch = tomate
+      ? {
+          feitaBoa: lido(rascunho.feitaBoa, exibida.feitaBoa),
+          feitaAa: lido(rascunho.feitaAa, exibida.feitaAa),
+          feitaA: lido(rascunho.feitaA, exibida.feitaA),
+          feitaFraca: lido(rascunho.feitaFraca, exibida.feitaFraca),
+          feitaPerda: lido(rascunho.feitaPerda, exibida.feitaPerda),
+        }
+      : {
+          feitaBoa: lido(rascunho.feitaBoa, exibida.feitaBoa),
+          feitaAa: null,
+          feitaA: null,
+          feitaFraca: lido(rascunho.feitaFraca, exibida.feitaFraca),
+          feitaPerda: lido(rascunho.feitaPerda, exibida.feitaPerda),
+        };
+    if (mesmaFeita(patch, daFolha)) {
+      if (!alterado) return;
+      setSalvando(true);
+      try {
+        await onLimpar();
+      } finally {
+        setSalvando(false);
+      }
+      return;
+    }
+    if (mesmaFeita(patch, exibida)) return;
+    setSalvando(true);
+    try {
+      await onSalvar(patch);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  if (linha.vendaDaSobra) return <FeitoFolha linha={linha} />;
+
+  const campos = tomate
+    ? ([
+        ["feitaBoa", "bom"],
+        ["feitaAa", "aa"],
+        ["feitaA", "a"],
+        ["feitaFraca", "fr"],
+        ["feitaPerda", "perda"],
+      ] as const)
+    : ([
+        ["feitaBoa", "boa"],
+        ["feitaFraca", "fr"],
+        ["feitaPerda", "perda"],
+      ] as const);
+
+  return (
+    <div className="leading-tight">
+      <div className="flex flex-wrap items-start gap-2">
+        <FeitoFolha linha={linha} />
+        <button
+          type="button"
+          disabled={salvando}
+          onClick={() => setEditando((aberto) => !aberto)}
+          className="mt-0.5 shrink-0 rounded-md border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-600 hover:bg-neutral-100"
+        >
+          {editando ? "Fechar" : "Editar"}
+        </button>
+      </div>
+      {editando ? (
+        <div className="mt-1.5 flex flex-wrap items-end gap-1.5">
+          {campos.map(([campo, marca], indice) => (
+            <label key={campo} className="flex flex-col gap-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">{marca}</span>
+              <input
+                autoFocus={indice === 0}
+                value={rascunho[campo]}
+                disabled={salvando}
+                inputMode="decimal"
+                onChange={(evento) => setRascunho((prev) => ({ ...prev, [campo]: evento.target.value }))}
+                onBlur={() => {
+                  void gravar();
+                }}
+                onKeyDown={(evento) => {
+                  if (evento.key === "Enter") {
+                    evento.preventDefault();
+                    (evento.target as HTMLInputElement).blur();
+                  }
+                  if (evento.key === "Escape") {
+                    evento.preventDefault();
+                    setEditando(false);
+                  }
+                }}
+                className="w-14 rounded-md border border-neutral-200 bg-white px-1.5 py-1 text-xs tabular-nums text-neutral-800 outline-none focus:border-brand-500"
+              />
+            </label>
+          ))}
+        </div>
+      ) : null}
+      {alterado ? (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <span className="rounded bg-warning-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-warning-700">
+            alterado
+          </span>
+          <span className="text-[11px] text-neutral-500">
+            folha: <MarcacaoFeito partes={partesFeitoFolha(argsFeita(folha))} />
+          </span>
+          <button
+            type="button"
+            disabled={salvando}
+            onClick={() => {
+              void onLimpar();
+            }}
+            className="text-[11px] font-medium text-brand-700 hover:underline"
+          >
+            usar da folha
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

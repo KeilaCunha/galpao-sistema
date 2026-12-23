@@ -240,7 +240,7 @@ export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
       const linhas = grupo.linhas
         .map(
           (linha, i) => `
-          ${i > 0 && grupo.linhas[i - 1].data !== linha.data ? `<tr class="separa-data"><td colspan="5"></td></tr>` : ""}
+          ${i > 0 ? `<tr class="separa-data"><td colspan="5"></td></tr>` : ""}
           <tr>
             <td class="mercadoria">${linha.vendaDaSobra ? `<span class="marca-sobra">da sobra</span>` : ""}${esc(formatDate(linha.data))} · ${esc(linha.mercadoria)}${linha.observacao ? `<div class="obs">${esc(linha.observacao)}</div>` : ""}</td>
             <td class="veio">${linha.veio}</td>

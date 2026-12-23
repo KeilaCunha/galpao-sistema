@@ -354,3 +354,14 @@ CREATE TABLE IF NOT EXISTS fiscal_precos_caixa (
   valor NUMERIC NOT NULL,
   PRIMARY KEY (cliente_chave, data, mercadoria_chave)
 );
+
+-- Qtd feita só do relatório. Não altera a folha do dia.
+CREATE TABLE IF NOT EXISTS ajustes_relatorio (
+  entrada_id TEXT PRIMARY KEY REFERENCES entradas(id) ON DELETE CASCADE,
+  feita_boa NUMERIC,
+  feita_aa NUMERIC,
+  feita_a NUMERIC,
+  feita_fraca NUMERIC,
+  feita_perda NUMERIC,
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

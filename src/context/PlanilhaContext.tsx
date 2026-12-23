@@ -13,6 +13,7 @@ import {
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 import type {
+  AjusteRelatorio,
   DestinoEntrada,
   EntradaLancamento,
   LinhaPlanilha,
@@ -57,6 +58,7 @@ interface PlanilhaContextValue {
   previsoes: PrevisaoFornecedor[];
   caixas: MovimentoCaixa[];
   tiposCaixa: TipoCaixa[];
+  ajustesRelatorio: Record<string, AjusteRelatorio>;
   dataInicial: string;
   usandoBanco: boolean;
   statusBanco: StatusBanco;
@@ -77,6 +79,8 @@ interface PlanilhaContextValue {
   definirCaixa: (data: string, fornecedor: string, tipo: string, pegou: number) => void;
   addTipoCaixa: (nome: string) => boolean;
   removeTipoCaixa: (id: string) => void;
+  salvarAjusteRelatorio: (id: string, patch: Omit<AjusteRelatorio, "entradaId">) => Promise<void>;
+  limparAjusteRelatorio: (id: string) => Promise<void>;
   addDestino: (entradaId: string, destino: Omit<DestinoEntrada, "id">) => void;
   updateDestino: (entradaId: string, destinoId: string, patch: Partial<Omit<DestinoEntrada, "id">>) => void;
   removeDestino: (entradaId: string, destinoId: string) => void;
@@ -89,7 +93,11 @@ interface PlanilhaContextValue {
   ) => void;
   resumo: (data: string) => ReturnType<typeof resumoDoDia>;
   sobras: (data?: string) => ReturnType<typeof sobrasPorDia>;
-  atualizarAgora: () => Promise<{ entradas: EntradaLancamento[]; pedidos: PedidoCliente[] }>;
+  atualizarAgora: () => Promise<{
+    entradas: EntradaLancamento[];
+    pedidos: PedidoCliente[];
+    ajustesRelatorio: Record<string, AjusteRelatorio>;
+  }>;
 }
 
 const LINHAS_PADRAO = 12;
@@ -101,6 +109,35 @@ const CHAVE_APAGADAS = "folha-apagadas-v1";
 const CHAVE_CRIADAS = "folha-criadas-v1";
 const CHAVE_DESTINOS = "folha-destinos-alterados-v1";
 const CHAVE_FEITA_ABA = "folha-feita-nesta-aba-v1";
+const CHAVE_AJUSTES_RELATORIO = "ajustes-relatorio-v1";
+
+function mapaAjustesRelatorio(lista: AjusteRelatorio[] | undefined): Record<string, AjusteRelatorio> {
+  const mapa: Record<string, AjusteRelatorio> = {};
+  if (!Array.isArray(lista)) return mapa;
+  for (const item of lista) {
+    const id = item?.entradaId?.trim();
+    if (!id) continue;
+    mapa[id] = {
+      entradaId: id,
+      feitaBoa: item.feitaBoa ?? null,
+      feitaAa: item.feitaAa ?? null,
+      feitaA: item.feitaA ?? null,
+      feitaFraca: item.feitaFraca ?? null,
+      feitaPerda: item.feitaPerda ?? null,
+    };
+  }
+  return mapa;
+}
+
+function ajusteRelatorioVazio(item: Omit<AjusteRelatorio, "entradaId">) {
+  return (
+    item.feitaBoa == null &&
+    item.feitaAa == null &&
+    item.feitaA == null &&
+    item.feitaFraca == null &&
+    item.feitaPerda == null
+  );
+}
 
 type FolhaVista = { entradas?: EntradaLancamento[]; pedidos?: PedidoCliente[] };
 
@@ -827,6 +864,9 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   const [tiposCaixa, setTiposCaixa] = useState<TipoCaixa[]>(() =>
     apiRemota ? [] : loadFromStorage("tipos-caixa-v1", []).filter(tipoCaixaPersistivel),
   );
+  const [ajustesRelatorio, setAjustesRelatorio] = useState<Record<string, AjusteRelatorio>>(() =>
+    apiRemota ? {} : mapaAjustesRelatorio(loadFromStorage<AjusteRelatorio[]>(CHAVE_AJUSTES_RELATORIO, [])),
+  );
   const [statusBanco, setStatusBanco] = useState<StatusBanco>("conectando");
   const [gravadas, setGravadas] = useState<Record<string, EntradaLancamento>>({});
   const timers = useRef(new Map<string, number>());
@@ -838,6 +878,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   const previsoesRef = useRef(previsoes);
   const caixasRef = useRef(caixas);
   const tiposCaixaRef = useRef(tiposCaixa);
+  const ajustesRelatorioRef = useRef(ajustesRelatorio);
   const gravadasRef = useRef(gravadas);
   const extrasNoBancoRef = useRef(false);
   const extrasProntosRef = useRef(false);
@@ -851,6 +892,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
   previsoesRef.current = previsoes;
   caixasRef.current = caixas;
   tiposCaixaRef.current = tiposCaixa;
+  ajustesRelatorioRef.current = ajustesRelatorio;
   gravadasRef.current = gravadas;
 
   function baseFeita(id: string) {
@@ -909,6 +951,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             return proxima;
           });
           registrarGravadas(doBanco);
+          aplicarAjustesDoPacote(dados);
           try {
             await aplicarExtrasDoBanco(dados);
           } catch {
@@ -916,6 +959,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
             extrasProntosRef.current = false;
             carregarExtrasLocais();
           }
+          aplicarAjustesDoPacote(dados);
           setStatusBanco("vivo");
         }
       } catch {
@@ -962,6 +1006,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           return proxima;
         });
         registrarGravadas(doBanco);
+        aplicarAjustesDoPacote(dados);
         try {
           await aplicarExtrasDoBanco(dados);
         } catch {
@@ -969,6 +1014,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
           extrasProntosRef.current = false;
           carregarExtrasLocais();
         }
+        aplicarAjustesDoPacote(dados);
         if (!cancelado) setStatusBanco("vivo");
       } catch {
         bancoRef.current = false;
@@ -1044,6 +1090,11 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
     setPrevisoes(previsoesLocais);
     setCaixas(caixasLocais);
     setTiposCaixa(tiposLocais);
+    if (!bancoRef.current) {
+      const ajustesLocais = mapaAjustesRelatorio(loadFromStorage<AjusteRelatorio[]>(CHAVE_AJUSTES_RELATORIO, []));
+      ajustesRelatorioRef.current = ajustesLocais;
+      setAjustesRelatorio(ajustesLocais);
+    }
     extrasDecididoRef.current = true;
   }
 
@@ -1070,14 +1121,30 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       setPrevisoes(previsoesBanco);
       setCaixas(caixasBanco);
       setTiposCaixa(tiposBanco);
-      removeFromStorage("previsoes-v1", "caixas-v1", "tipos-caixa-v1");
+      removeFromStorage("previsoes-v1", "caixas-v1", "tipos-caixa-v1", CHAVE_AJUSTES_RELATORIO);
     } finally {
       extrasCarregandoRef.current = false;
     }
   }
 
+  function aplicarAjustesDoPacote(pacote: PacoteSync) {
+    if (!Array.isArray(pacote.ajustesRelatorio)) return;
+    const pendentes = idsPendentes();
+    const atual = ajustesRelatorioRef.current;
+    const proximo = mapaAjustesRelatorio(pacote.ajustesRelatorio);
+    for (const [id, item] of Object.entries(atual)) {
+      if (pendentes.has(`ajuste-relatorio:${id}`)) proximo[id] = item;
+    }
+    for (const id of Object.keys(proximo)) {
+      if (pendentes.has(`ajuste-relatorio:${id}`) && !atual[id]) delete proximo[id];
+    }
+    ajustesRelatorioRef.current = proximo;
+    setAjustesRelatorio(proximo);
+  }
+
   function aplicarPacote(pacote: PacoteSync) {
     lembrarDestinosDoBanco(pacote.entradas);
+    aplicarAjustesDoPacote(pacote);
     if (
       !extrasNoBancoRef.current &&
       Array.isArray(pacote.previsoes) &&
@@ -1564,9 +1631,54 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
 
   const saidas = useMemo(() => saidasDerivadas(entradas), [entradas]);
 
+  async function gravarAjusteRelatorio(id: string, patch: Omit<AjusteRelatorio, "entradaId"> | null) {
+    const entradaId = id.trim();
+    if (!entradaId) return;
+    const pendente = `ajuste-relatorio:${entradaId}`;
+    const item: AjusteRelatorio | null =
+      patch && !ajusteRelatorioVazio(patch)
+        ? {
+            entradaId,
+            feitaBoa: patch.feitaBoa ?? null,
+            feitaAa: patch.feitaAa ?? null,
+            feitaA: patch.feitaA ?? null,
+            feitaFraca: patch.feitaFraca ?? null,
+            feitaPerda: patch.feitaPerda ?? null,
+          }
+        : null;
+    marcarPendente(pendente);
+    invalidarSyncEmCurso();
+    const anterior = ajustesRelatorioRef.current;
+    const proximo = { ...anterior };
+    if (item) proximo[entradaId] = item;
+    else delete proximo[entradaId];
+    ajustesRelatorioRef.current = proximo;
+    setAjustesRelatorio(proximo);
+    try {
+      if (bancoRef.current) {
+        if (item) await api.put(`/ajustes-relatorio/${encodeURIComponent(entradaId)}`, item);
+        else await api.delete(`/ajustes-relatorio/${encodeURIComponent(entradaId)}`);
+      } else {
+        saveToStorage(CHAVE_AJUSTES_RELATORIO, Object.values(proximo));
+      }
+    } catch (erro) {
+      ajustesRelatorioRef.current = anterior;
+      setAjustesRelatorio(anterior);
+      if (erro instanceof ErroApi) showError(erro.message);
+      else showError("Não foi possível gravar o ajuste do relatório.");
+      throw erro;
+    } finally {
+      limparPendente(pendente);
+    }
+  }
+
   const atualizarAgora = useCallback(async () => {
     if (bancoRef.current) await sincronizarAgora({ forcar: true });
-    return { entradas: entradasRef.current, pedidos: pedidosRef.current };
+    return {
+      entradas: entradasRef.current,
+      pedidos: pedidosRef.current,
+      ajustesRelatorio: ajustesRelatorioRef.current,
+    };
   }, []);
 
   const value = useMemo<PlanilhaContextValue>(
@@ -1576,6 +1688,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       previsoes,
       caixas,
       tiposCaixa,
+      ajustesRelatorio,
       dataInicial: toISODate(),
       usandoBanco,
       statusBanco,
@@ -1728,6 +1841,8 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
         });
         return criou;
       },
+      salvarAjusteRelatorio: (id, patch) => gravarAjusteRelatorio(id, patch),
+      limparAjusteRelatorio: (id) => gravarAjusteRelatorio(id, null),
       removeTipoCaixa: (id) => {
         setTiposCaixa((prev) => prev.filter((tipo) => tipo.id !== id));
       },
@@ -1901,7 +2016,7 @@ export function PlanilhaProvider({ children }: { children: ReactNode }) {
       sobras: (data) => sobrasPorDia(entradas, data),
       atualizarAgora,
     }),
-    [entradas, pedidos, previsoes, caixas, tiposCaixa, saidas, usandoBanco, statusBanco, gravadas, atualizarAgora],
+    [entradas, pedidos, previsoes, caixas, tiposCaixa, ajustesRelatorio, saidas, usandoBanco, statusBanco, gravadas, atualizarAgora],
   );
 
   return <PlanilhaContext.Provider value={value}>{children}</PlanilhaContext.Provider>;

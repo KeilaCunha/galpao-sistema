@@ -336,6 +336,27 @@ function mapCaixa(row) {
   };
 }
 
+function mapAjusteRelatorio(row) {
+  return {
+    entradaId: row.entrada_id,
+    feitaBoa: numero(row.feita_boa),
+    feitaAa: numero(row.feita_aa),
+    feitaA: numero(row.feita_a),
+    feitaFraca: numero(row.feita_fraca),
+    feitaPerda: numero(row.feita_perda),
+  };
+}
+
+function ajusteRelatorioVazio(item) {
+  return (
+    item.feitaBoa == null &&
+    item.feitaAa == null &&
+    item.feitaA == null &&
+    item.feitaFraca == null &&
+    item.feitaPerda == null
+  );
+}
+
 function mapTipoCaixa(row) {
   return { id: row.id, nome: row.nome || "" };
 }
@@ -353,12 +374,13 @@ function caixaPreenchida(item) {
 }
 
 async function carregarExtras() {
-  const [anotacoes, classificacoes, previsoes, caixas, tiposCaixa] = await Promise.all([
+  const [anotacoes, classificacoes, previsoes, caixas, tiposCaixa, ajustesRelatorio] = await Promise.all([
     query("SELECT * FROM anotacoes ORDER BY data DESC, criado_em DESC, id"),
     query("SELECT * FROM classificacoes ORDER BY nome"),
     query("SELECT * FROM previsoes ORDER BY data, id"),
     query("SELECT * FROM caixas ORDER BY data, id"),
     query("SELECT * FROM tipos_caixa ORDER BY nome"),
+    query("SELECT * FROM ajustes_relatorio ORDER BY entrada_id"),
   ]);
   return {
     anotacoes: anotacoes.rows.map(mapAnotacao),
@@ -366,6 +388,7 @@ async function carregarExtras() {
     previsoes: previsoes.rows.map(mapPrevisao).filter(previsaoPreenchida),
     caixas: caixas.rows.map(mapCaixa).filter(caixaPreenchida),
     tiposCaixa: tiposCaixa.rows.map(mapTipoCaixa).filter((item) => item.nome.trim()),
+    ajustesRelatorio: ajustesRelatorio.rows.map(mapAjusteRelatorio),
   };
 }
 
@@ -705,6 +728,48 @@ app.get("/api/sync", ...autenticado, wrap(async (req, res) => {
     ...extras,
   });
   void garantirBackupDoDia();
+}));
+
+app.put("/api/ajustes-relatorio/:id", ...autenticado, exigirPermissao("relatorios"), wrap(async (req, res) => {
+  const id = String(req.params.id ?? "").trim();
+  if (!id) throw new FalhaAuth(400, "Informe a carga.");
+  const existe = await query("SELECT 1 FROM entradas WHERE id = $1", [id]);
+  if (!existe.rows.length) throw new FalhaAuth(404, "Carga não encontrada.");
+  const item = {
+    feitaBoa: numero(req.body?.feitaBoa),
+    feitaAa: numero(req.body?.feitaAa),
+    feitaA: numero(req.body?.feitaA),
+    feitaFraca: numero(req.body?.feitaFraca),
+    feitaPerda: numero(req.body?.feitaPerda),
+  };
+  if (ajusteRelatorioVazio(item)) {
+    await query("DELETE FROM ajustes_relatorio WHERE entrada_id = $1", [id]);
+    await tocarVersao();
+    res.json({ ok: true, id, ajuste: null });
+    return;
+  }
+  await query(
+    `INSERT INTO ajustes_relatorio (entrada_id, feita_boa, feita_aa, feita_a, feita_fraca, feita_perda, atualizado_em)
+     VALUES ($1, $2, $3, $4, $5, $6, NOW())
+     ON CONFLICT (entrada_id) DO UPDATE SET
+       feita_boa = EXCLUDED.feita_boa,
+       feita_aa = EXCLUDED.feita_aa,
+       feita_a = EXCLUDED.feita_a,
+       feita_fraca = EXCLUDED.feita_fraca,
+       feita_perda = EXCLUDED.feita_perda,
+       atualizado_em = NOW()`,
+    [id, item.feitaBoa, item.feitaAa, item.feitaA, item.feitaFraca, item.feitaPerda],
+  );
+  await tocarVersao();
+  res.json({ ok: true, id, ajuste: { entradaId: id, ...item } });
+}));
+
+app.delete("/api/ajustes-relatorio/:id", ...autenticado, exigirPermissao("relatorios"), wrap(async (req, res) => {
+  const id = String(req.params.id ?? "").trim();
+  if (!id) throw new FalhaAuth(400, "Informe a carga.");
+  await query("DELETE FROM ajustes_relatorio WHERE entrada_id = $1", [id]);
+  await tocarVersao();
+  res.json({ ok: true });
 }));
 
 app.get("/api/backup", ...autenticado, exigirPermissao("relatorios"), wrap(async (_req, res) => {

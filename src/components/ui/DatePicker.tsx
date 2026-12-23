@@ -55,11 +55,15 @@ export function DatePicker({
   label,
   value,
   onChange,
+  onEnter,
+  campoNav,
   children,
 }: {
   label?: string;
   value: string;
   onChange: (iso: string) => void;
+  onEnter?: () => void;
+  campoNav?: string;
   children?: ReactNode;
 }) {
   const [aberto, setAberto] = useState(false);
@@ -184,6 +188,29 @@ export function DatePicker({
     setParte(proxima);
   }
 
+  function confirmarDigitacao() {
+    const buffer = digitosRef.current;
+    if (!buffer) return;
+    const atual = parteRef.current;
+    const p = partes(value);
+    let dia = p.dia;
+    let mes = p.mes;
+    let ano = p.ano;
+    const n = Number(buffer);
+    if (atual === "dia") dia = Math.min(31, Math.max(1, n));
+    else if (atual === "mes") mes = Math.min(12, Math.max(1, n)) - 1;
+    else if (buffer.length < 4 || n < 1900 || n > 2100) {
+      digitosRef.current = "";
+      setTexto(formatDate(value));
+      return;
+    } else ano = n;
+    dia = Math.min(dia, new Date(ano, mes + 1, 0).getDate());
+    const iso = toISODate(new Date(ano, mes, dia));
+    digitosRef.current = "";
+    setTexto(formatDate(iso));
+    onChange(iso);
+  }
+
   function aoTeclar(evento: TeclaReact<HTMLInputElement>) {
     const ordem: ParteData[] = ["dia", "mes", "ano"];
     const indice = ordem.indexOf(parteRef.current);
@@ -231,6 +258,13 @@ export function DatePicker({
       digitar(evento.key);
       return;
     }
+    if (evento.key === "Enter" && onEnter) {
+      evento.preventDefault();
+      confirmarDigitacao();
+      setAberto(false);
+      onEnter();
+      return;
+    }
     if (evento.key.length === 1 && !evento.ctrlKey && !evento.metaKey) evento.preventDefault();
   }
 
@@ -257,6 +291,7 @@ export function DatePicker({
             spellCheck={false}
             placeholder="01/11/2026"
             value={texto}
+            data-nav-data={campoNav}
             onKeyDown={aoTeclar}
             onChange={() => {}}
             onPaste={(evento) => {

@@ -138,6 +138,16 @@ export interface EntradaLancamento {
   destinos?: DestinoEntrada[];
 }
 
+/** Qtd feita só do relatório. Não volta para a folha do dia. */
+export interface AjusteRelatorio {
+  entradaId: string;
+  feitaBoa?: number | null;
+  feitaAa?: number | null;
+  feitaA?: number | null;
+  feitaFraca?: number | null;
+  feitaPerda?: number | null;
+}
+
 /** Tipo de caixa cadastrado (plástica, pregada, etc.) */
 export interface TipoCaixa {
   id: string;
