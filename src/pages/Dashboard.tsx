@@ -32,6 +32,19 @@ import { montarPorCliente, type ChipCliente, type LinhaPorCliente } from "../uti
 
 type Aba = "folha" | "clientes" | "carregamento" | "sobras" | "caixas" | "relatorios" | "emissao" | "financeiro";
 
+const CHAVE_ABA = "galpao-aba-v1";
+const ABAS: Aba[] = ["folha", "clientes", "carregamento", "sobras", "caixas", "relatorios", "emissao", "financeiro"];
+
+function lerAbaSalva(): Aba {
+  try {
+    const salva = sessionStorage.getItem(CHAVE_ABA);
+    if (salva && (ABAS as string[]).includes(salva)) return salva as Aba;
+  } catch {
+    /* a aba segue no padrão */
+  }
+  return "folha";
+}
+
 const SHELL = "mx-auto w-full max-w-[2400px] px-3 sm:px-5 lg:px-8";
 
 function Stat({
@@ -166,7 +179,7 @@ export default function Dashboard() {
   const { fornecedores, produtos, clientes } = useData();
 
   const [data, setData] = useState(dataInicial);
-  const [aba, setAba] = useState<Aba>("folha");
+  const [aba, setAba] = useState<Aba>(lerAbaSalva);
   const [destinoSobraId, setDestinoSobraId] = useState<string | null>(null);
   const [filtroSobraFornecedor, setFiltroSobraFornecedor] = useState("");
   const [filtroSobraMercadoria, setFiltroSobraMercadoria] = useState("");
@@ -274,6 +287,14 @@ export default function Dashboard() {
     { id: "emissao" as Aba, label: "Emissão de nota", visivel: false },
     { id: "financeiro" as Aba, label: "Financeiro", visivel: false },
   ].filter((tab) => tab.visivel);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(CHAVE_ABA, aba);
+    } catch {
+      /* a aba continua só nesta sessão da página */
+    }
+  }, [aba]);
 
   useEffect(() => {
     if (abas.some((tab) => tab.id === aba)) return;

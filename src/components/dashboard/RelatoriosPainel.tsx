@@ -58,6 +58,37 @@ type AjusteImpressao = Partial<
 >;
 
 const CHAVE_AJUSTE_IMPRESSAO = "relatorio-impressao-v1";
+const CHAVE_FILTROS_RELATORIO = "relatorio-filtros-v1";
+
+function dataIso(valor: unknown, padrao: string): string {
+  return typeof valor === "string" && /^\d{4}-\d{2}-\d{2}$/.test(valor) ? valor : padrao;
+}
+
+function lerFiltrosRelatorio(dia: string): {
+  tipo: TipoRelatorio;
+  de: string;
+  ate: string;
+  fornecedorSel: string;
+} {
+  const padrao = { tipo: "operacao" as TipoRelatorio, de: dia, ate: dia, fornecedorSel: "" };
+  try {
+    const bruto = sessionStorage.getItem(CHAVE_FILTROS_RELATORIO);
+    if (!bruto) return padrao;
+    const lido = JSON.parse(bruto) as unknown;
+    if (!lido || typeof lido !== "object" || Array.isArray(lido)) return padrao;
+    const dados = lido as Record<string, unknown>;
+    const tipo =
+      dados.tipo === "fornecedor" || dados.tipo === "sobra" || dados.tipo === "operacao" ? dados.tipo : "operacao";
+    return {
+      tipo,
+      de: dataIso(dados.de, dia),
+      ate: dataIso(dados.ate, dia),
+      fornecedorSel: typeof dados.fornecedorSel === "string" ? dados.fornecedorSel : "",
+    };
+  } catch {
+    return padrao;
+  }
+}
 
 function soPrecosImpressao(ajuste: AjusteImpressao | undefined): AjusteImpressao {
   if (!ajuste) return {};
@@ -222,11 +253,20 @@ export function RelatoriosPainel({ dia }: { dia: string }) {
   const { showSuccess, showError } = useToast();
   const [baixando, setBaixando] = useState(false);
   const [gerando, setGerando] = useState(false);
-  const [tipo, setTipo] = useState<TipoRelatorio>("operacao");
-  const [de, setDe] = useState(dia);
-  const [ate, setAte] = useState(dia);
-  const [fornecedorSel, setFornecedorSel] = useState("");
+  const [filtrosIniciais] = useState(() => lerFiltrosRelatorio(dia));
+  const [tipo, setTipo] = useState<TipoRelatorio>(filtrosIniciais.tipo);
+  const [de, setDe] = useState(filtrosIniciais.de);
+  const [ate, setAte] = useState(filtrosIniciais.ate);
+  const [fornecedorSel, setFornecedorSel] = useState(filtrosIniciais.fornecedorSel);
   const [ajustesImpressao, setAjustesImpressao] = useState<Record<string, AjusteImpressao>>(lerAjustesImpressao);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(CHAVE_FILTROS_RELATORIO, JSON.stringify({ tipo, de, ate, fornecedorSel }));
+    } catch {
+      /* o filtro continua só nesta tela */
+    }
+  }, [tipo, de, ate, fornecedorSel]);
 
   const inicio = de <= ate ? de : ate;
   const fim = de <= ate ? ate : de;

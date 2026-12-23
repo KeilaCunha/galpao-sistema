@@ -209,8 +209,8 @@ function htmlMarcacaoFeito(partes: ParteFeitoFolha[]): string {
     .join("");
 }
 
-function htmlFeitoFolha(linha: LinhaFornecedor): string {
-  const args = {
+function argsFeitaLinha(linha: LinhaFornecedor) {
+  return {
     mercadoria: linha.mercadoria,
     destinos: linha.destinosFeito,
     qtd: linha.veio,
@@ -221,6 +221,10 @@ function htmlFeitoFolha(linha: LinhaFornecedor): string {
     feitaPerda: linha.feitaPerda,
     rendimentoExtra: linha.rendimentoExtra,
   };
+}
+
+function htmlFeitoFolha(linha: LinhaFornecedor): string {
+  const args = argsFeitaLinha(linha);
   const partes = partesFeitoFolha(args);
   if (partes.length === 0) return `<span class="vazio">—</span>`;
   const resumo = resumoQtdFeita(args);
@@ -234,7 +238,6 @@ function htmlFeitoFolha(linha: LinhaFornecedor): string {
 
 export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
   const titulo = "Relatório por fornecedor";
-  const feitoTotal = relatorio.grupos.reduce((soma, grupo) => soma + grupo.boa + grupo.fraca, 0);
   const grupos = relatorio.grupos
     .map((grupo) => {
       const linhas = grupo.linhas
@@ -280,10 +283,6 @@ export function imprimirRelatorioFornecedor(relatorio: RelatorioFornecedor) {
 
   const corpo = `
     ${cabecalho(titulo, relatorio.de, relatorio.ate, relatorio.grupos.length === 1 ? relatorio.grupos[0].produtor : undefined)}
-    <div class="cards">
-      <div class="card"><strong>${relatorio.veio}</strong><span>Caixas recebidas</span></div>
-      <div class="card"><strong>${feitoTotal}</strong><span>Feito no dia</span></div>
-    </div>
     ${relatorio.grupos.length === 0 ? `<p class="vazio">Nenhuma carga neste período.</p>` : grupos}
   `;
   abrirImpressao(titulo, corpo);
