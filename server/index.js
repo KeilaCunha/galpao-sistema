@@ -62,6 +62,55 @@ function numero(valor) {
   return Number.isFinite(n) ? n : null;
 }
 
+let colunasEntradasCache = null;
+
+async function colunasEntradas() {
+  if (colunasEntradasCache) return colunasEntradasCache;
+  const r = await query(
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'entradas'`,
+  );
+  colunasEntradasCache = new Set(r.rows.map((row) => row.column_name));
+  return colunasEntradasCache;
+}
+
+async function gravarLinhaEntrada(cliente, id, nova) {
+  const cols = await colunasEntradas();
+  const pares = [
+    ["id", id],
+    ["data", nova.data],
+    ["produtor", nova.produtor ?? ""],
+    ["mercadoria", nova.mercadoria ?? ""],
+    ["qtd", numero(nova.qtd) ?? 0],
+    ["preco", numero(nova.preco)],
+    ["preco_fraco", numero(nova.precoFraco)],
+    ["rendimento_extra", numero(nova.rendimentoExtra)],
+    ["observacao", nova.observacao ?? ""],
+    ["feita_boa", numero(nova.feitaBoa)],
+    ["feita_fraca", numero(nova.feitaFraca)],
+    ["tipo_caixa", nova.tipoCaixa ?? ""],
+    ["preco_perda", numero(nova.precoPerda)],
+    ["preco_aa", numero(nova.precoAa)],
+    ["preco_a", numero(nova.precoA)],
+    ["feita_aa", numero(nova.feitaAa)],
+    ["feita_a", numero(nova.feitaA)],
+    ["feita_perda", numero(nova.feitaPerda)],
+    ["pago", Boolean(nova.pago)],
+  ].filter(([nome]) => cols.has(nome));
+  const nomes = pares.map(([nome]) => nome);
+  const valores = pares.map(([, valor]) => valor);
+  const marcas = valores.map((_, i) => `$${i + 1}`);
+  const atualiza = nomes.filter((nome) => nome !== "id").map((nome) => `${nome} = EXCLUDED.${nome}`);
+  const temAtualizado = cols.has("atualizado_em");
+  await cliente.query(
+    `INSERT INTO entradas (${nomes.join(", ")}${temAtualizado ? ", atualizado_em" : ""})
+     VALUES (${marcas.join(", ")}${temAtualizado ? ", NOW()" : ""})
+     ON CONFLICT (id) DO UPDATE SET
+       ${atualiza.join(",\n       ")}${temAtualizado ? ",\n       atualizado_em = NOW()" : ""}`,
+    valores,
+  );
+}
+
 const CAMPOS_FEITA = ["feitaBoa", "feitaAa", "feitaA", "feitaFraca", "feitaPerda"];
 
 function totalFeita(entrada) {
@@ -838,51 +887,7 @@ app.put("/api/entradas/:id", ...autenticado, wrap(async (req, res) => {
       para: campo === "destinos" ? nova.destinos : campo === "preco" ? { preco: nova.preco, precoFraco: nova.precoFraco, precoAa: nova.precoAa, precoA: nova.precoA, precoPerda: nova.precoPerda } : nova[campo],
     }));
   await comTransacao(async (cliente) => {
-    await cliente.query(
-      `INSERT INTO entradas (id, data, produtor, mercadoria, qtd, preco, preco_fraco, rendimento_extra, observacao, feita_boa, feita_fraca, tipo_caixa, preco_perda, preco_aa, preco_a, feita_aa, feita_a, feita_perda, pago, atualizado_em)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, NOW())
-       ON CONFLICT (id) DO UPDATE SET
-         data = EXCLUDED.data,
-         produtor = EXCLUDED.produtor,
-         mercadoria = EXCLUDED.mercadoria,
-         qtd = EXCLUDED.qtd,
-         preco = EXCLUDED.preco,
-         preco_fraco = EXCLUDED.preco_fraco,
-         preco_perda = EXCLUDED.preco_perda,
-         preco_aa = EXCLUDED.preco_aa,
-         preco_a = EXCLUDED.preco_a,
-         rendimento_extra = EXCLUDED.rendimento_extra,
-         observacao = EXCLUDED.observacao,
-         feita_boa = EXCLUDED.feita_boa,
-         feita_fraca = EXCLUDED.feita_fraca,
-         feita_aa = EXCLUDED.feita_aa,
-         feita_a = EXCLUDED.feita_a,
-         feita_perda = EXCLUDED.feita_perda,
-         pago = EXCLUDED.pago,
-         tipo_caixa = EXCLUDED.tipo_caixa,
-         atualizado_em = NOW()`,
-      [
-        id,
-        nova.data,
-        nova.produtor ?? "",
-        nova.mercadoria ?? "",
-        numero(nova.qtd) ?? 0,
-        numero(nova.preco),
-        numero(nova.precoFraco),
-        numero(nova.rendimentoExtra),
-        nova.observacao ?? "",
-        numero(nova.feitaBoa),
-        numero(nova.feitaFraca),
-        nova.tipoCaixa ?? "",
-        numero(nova.precoPerda),
-        numero(nova.precoAa),
-        numero(nova.precoA),
-        numero(nova.feitaAa),
-        numero(nova.feitaA),
-        numero(nova.feitaPerda),
-        Boolean(nova.pago),
-      ],
-    );
+    await gravarLinhaEntrada(cliente, id, nova);
     if (enviarDestinos) {
       await cliente.query("DELETE FROM destinos WHERE entrada_id = $1", [id]);
       for (const destino of destinos) {

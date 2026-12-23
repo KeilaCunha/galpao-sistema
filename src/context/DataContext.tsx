@@ -75,6 +75,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   );
   const bancoRef = useRef(false);
   const extrasNoBancoRef = useRef(false);
+  const extrasCarregandoRef = useRef(false);
   const extrasDecididoRef = useRef(!apiRemota);
   const anotacoesRef = useRef(anotacoes);
   const classificacoesRef = useRef(classificacoes);
@@ -97,29 +98,31 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }
 
   async function carregarExtrasDoBanco(pacote?: PacoteSync) {
-    const anotacoesBanco = Array.isArray(pacote?.anotacoes)
-      ? pacote.anotacoes
-      : await api.get<Anotacao[]>("/anotacoes");
-    const classificacoesBanco = Array.isArray(pacote?.classificacoes)
-      ? pacote.classificacoes
-      : await api.get<Classificacao[]>("/classificacoes");
-    let anotacoesFinais = anotacoesBanco;
-    let classificacoesFinais = classificacoesBanco;
-    if (anotacoesFinais.length === 0) {
-      const local = anotacoesLocais();
-      for (const item of local) await api.put(`/anotacoes/${item.id}`, item);
-      anotacoesFinais = local;
+    if (extrasCarregandoRef.current || extrasNoBancoRef.current) return;
+    extrasCarregandoRef.current = true;
+    try {
+      const anotacoesBanco = Array.isArray(pacote?.anotacoes)
+        ? pacote.anotacoes
+        : await api.get<Anotacao[]>("/anotacoes");
+      const classificacoesBanco = Array.isArray(pacote?.classificacoes)
+        ? pacote.classificacoes
+        : await api.get<Classificacao[]>("/classificacoes");
+      const idsAnotacoes = new Set(anotacoesBanco.map((item) => item.id));
+      const anotacoesLocaisNovas = anotacoesLocais().filter((item) => !idsAnotacoes.has(item.id));
+      for (const item of anotacoesLocaisNovas) await api.put(`/anotacoes/${item.id}`, item);
+      const anotacoesFinais = [...anotacoesLocaisNovas, ...anotacoesBanco];
+      const idsClassificacoes = new Set(classificacoesBanco.map((item) => item.id));
+      const classificacoesLocaisNovas = classificacoesLocais().filter((item) => !idsClassificacoes.has(item.id));
+      for (const item of classificacoesLocaisNovas) await api.put(`/classificacoes/${item.id}`, item);
+      const classificacoesFinais = [...classificacoesLocaisNovas, ...classificacoesBanco];
+      extrasNoBancoRef.current = true;
+      extrasDecididoRef.current = true;
+      setAnotacoes(anotacoesFinais);
+      setClassificacoes(classificacoesFinais);
+      removeFromStorage("anotacoes", "classificacoes");
+    } finally {
+      extrasCarregandoRef.current = false;
     }
-    if (classificacoesFinais.length === 0) {
-      const local = classificacoesLocais();
-      for (const item of local) await api.put(`/classificacoes/${item.id}`, item);
-      classificacoesFinais = local;
-    }
-    extrasNoBancoRef.current = true;
-    extrasDecididoRef.current = true;
-    setAnotacoes(anotacoesFinais);
-    setClassificacoes(classificacoesFinais);
-    removeFromStorage("anotacoes", "classificacoes");
   }
 
   useEffect(() => {
@@ -174,6 +177,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
       cancelado = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!usandoBanco) return;
+    let cancelado = false;
+    const tentar = async () => {
+      if (cancelado || extrasNoBancoRef.current || !bancoRef.current) return;
+      try {
+        await carregarExtrasDoBanco();
+      } catch {
+        extrasNoBancoRef.current = false;
+      }
+    };
+    const id = window.setInterval(() => {
+      void tentar();
+    }, 4000);
+    void tentar();
+    return () => {
+      cancelado = true;
+      window.clearInterval(id);
+    };
+  }, [usandoBanco]);
 
   useEffect(() => {
     if (!usandoBanco) return;

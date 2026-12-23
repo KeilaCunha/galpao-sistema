@@ -526,11 +526,26 @@ function PreviewFornecedor({
                           precoA={linha.precoA}
                           precoFraco={linha.precoFraco}
                           precoPerda={linha.precoPerda}
-                          onPreco={(preco) => onAjustar(linha.id, { preco })}
-                          onPrecoAa={(precoAa) => onAjustar(linha.id, { precoAa })}
-                          onPrecoA={(precoA) => onAjustar(linha.id, { precoA })}
-                          onPrecoFraco={(precoFraco) => onAjustar(linha.id, { precoFraco })}
-                          onPrecoPerda={(precoPerda) => onAjustar(linha.id, { precoPerda })}
+                          onPreco={(preco) => {
+                            onAjustar(linha.id, { preco });
+                            updateEntrada(linha.id, { preco });
+                          }}
+                          onPrecoAa={(precoAa) => {
+                            onAjustar(linha.id, { precoAa });
+                            updateEntrada(linha.id, { precoAa });
+                          }}
+                          onPrecoA={(precoA) => {
+                            onAjustar(linha.id, { precoA });
+                            updateEntrada(linha.id, { precoA });
+                          }}
+                          onPrecoFraco={(precoFraco) => {
+                            onAjustar(linha.id, { precoFraco });
+                            updateEntrada(linha.id, { precoFraco });
+                          }}
+                          onPrecoPerda={(precoPerda) => {
+                            onAjustar(linha.id, { precoPerda });
+                            updateEntrada(linha.id, { precoPerda });
+                          }}
                         />
                       </CampoTravado>
                     </td>
@@ -679,6 +694,17 @@ function CampoPreco({
         onFocus={() => setFocado(true)}
         onBlur={() => {
           setFocado(false);
+          if (texto.trim() === "") {
+            if (value != null) onChange(null);
+            setTexto("");
+            return;
+          }
+          const parsed = parsePreco(texto);
+          if (parsed != null) {
+            if (parsed !== (value ?? null)) onChange(parsed);
+            setTexto(formatPreco(parsed));
+            return;
+          }
           setTexto(formatPreco(value));
         }}
         placeholder="0,00"

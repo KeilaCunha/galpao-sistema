@@ -870,6 +870,17 @@ function CampoPreco({
         onFocus={() => setFocado(true)}
         onBlur={() => {
           setFocado(false);
+          if (texto.trim() === "") {
+            if (value != null) onChange(null);
+            setTexto("");
+            return;
+          }
+          const parsed = parsePreco(texto);
+          if (parsed != null) {
+            if (parsed !== (value ?? null)) onChange(parsed);
+            setTexto(formatPreco(parsed));
+            return;
+          }
           setTexto(formatPreco(value));
         }}
         placeholder="0,00"
